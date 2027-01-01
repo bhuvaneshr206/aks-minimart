@@ -240,12 +240,18 @@ router.get('/orders', requirePermission('orders:view'), (req, res) => {
 });
 
 router.patch('/orders/:id/status', requirePermission('orders:manage'), (req, res) => {
-  const { status } = req.body || {};
+  const { status, delivery_otp } = req.body || {};
   if (!['placed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'].includes(status)) {
     return res.status(400).json({ error: 'Invalid order status.' });
   }
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
   if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  if (status === 'delivered' && order.delivery_otp) {
+    if (String(delivery_otp || '').trim() !== String(order.delivery_otp)) {
+      return res.status(400).json({ error: 'Invalid Delivery OTP. Ask the customer for their 4-digit Delivery OTP to complete delivery.' });
+    }
+  }
 
   const tx = db.transaction(() => {
     if (status === 'cancelled' && order.status !== 'cancelled') {

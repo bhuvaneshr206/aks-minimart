@@ -309,26 +309,42 @@ window.switchAccTab = (tab) => {
       loadDashboard();
     });
   } else if (tab === 'orders') {
-    body.innerHTML = `<h2 style="margin-bottom:14px;">My Orders</h2>` + (d.orders.length === 0 ? '<p>No orders placed yet.</p>' : d.orders.map((o) => `
+    body.innerHTML = `<h2 style="margin-bottom:14px;">My Orders</h2>` + (d.orders.length === 0 ? '<p>No orders placed yet.</p>' : d.orders.map((o) => {
+      const canCancel = o.status === 'placed' || o.status === 'preparing';
+      return `
       <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
           <strong>${o.order_number}</strong>
-          <span class="badge badge-green">${o.status.replace(/_/g, ' ')}</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <span class="badge ${o.status === 'cancelled' ? 'badge-red' : 'badge-green'}">${o.status.replace(/_/g, ' ')}</span>
+            ${canCancel ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelCustomerOrder('${o.order_number}')">Cancel Order</button>` : ''}
+          </div>
         </div>
         <div style="font-size:0.85rem; color:var(--slate-600);">${o.items.map((i) => `${i.product_name} × ${i.quantity}`).join(', ')}</div>
-        <div style="font-weight:700; margin-top:6px;">Total: ${fmtINR(o.total_amount)}</div>
-      </div>
-    `).join(''));
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
+          <div style="font-weight:700;">Total: ${fmtINR(o.total_amount)} <span style="font-size:0.78rem; font-weight:500; color:var(--slate-500);">(${o.payment_method || 'COD'} • ${o.payment_status || 'pending'})</span></div>
+          ${o.delivery_otp && o.status !== 'cancelled' && o.status !== 'delivered' ? `<div style="background:var(--green-50); border:1px dashed var(--green-600); padding:4px 10px; border-radius:8px; font-size:0.82rem; font-weight:800; color:var(--green-800);">🔐 Delivery OTP: ${o.delivery_otp}</div>` : ''}
+        </div>
+      </div>`;
+    }).join(''));
   } else if (tab === 'tracking') {
     const steps = ['placed', 'preparing', 'out_for_delivery', 'delivered'];
-    body.innerHTML = `<h2 style="margin-bottom:14px;">Order Tracking</h2>` + (d.orders.length === 0 ? '<p>No active orders to track.</p>' : d.orders.slice(0, 3).map((o) => {
+    body.innerHTML = `<h2 style="margin-bottom:14px;">Order Tracking</h2>` + (d.orders.length === 0 ? '<p>No active orders to track.</p>' : d.orders.slice(0, 5).map((o) => {
       const idx = steps.indexOf(o.status);
+      const canCancel = o.status === 'placed' || o.status === 'preparing';
       return `
         <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px;">
-          <strong>${o.order_number}</strong> — <span style="color:var(--green-700); font-weight:600;">${o.status.replace(/_/g, ' ').toUpperCase()}</span>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div><strong>${o.order_number}</strong> — <span style="color:${o.status === 'cancelled' ? 'var(--red-600)' : 'var(--green-700)'}; font-weight:600;">${o.status.replace(/_/g, ' ').toUpperCase()}</span></div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              ${o.delivery_otp && o.status !== 'cancelled' && o.status !== 'delivered' ? `<span style="background:var(--green-50); border:1px dashed var(--green-600); padding:3px 10px; border-radius:8px; font-size:0.82rem; font-weight:800; color:var(--green-800);">🔐 OTP: ${o.delivery_otp}</span>` : ''}
+              ${canCancel ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelCustomerOrder('${o.order_number}')">Cancel</button>` : ''}
+            </div>
+          </div>
+          ${o.status === 'cancelled' ? `<p style="font-size:0.82rem; color:var(--red-600); margin-top:8px;">This order was cancelled and stock has been restored.</p>` : `
           <div class="track-steps">
             ${steps.map((s, i) => `<div class="track-step ${i <= idx ? 'done' : ''}">${s.replace(/_/g, ' ')}</div>`).join('')}
-          </div>
+          </div>`}
         </div>
       `;
     }).join(''));
@@ -365,8 +381,23 @@ window.switchAccTab = (tab) => {
       </div>
     `).join(''));
   } else if (tab === 'support') {
+    const bs = d.brand_settings || {};
     body.innerHTML = `
       <h2 style="margin-bottom:14px;">Customer Support</h2>
+      <div style="background:var(--green-50); border:1px solid var(--green-200); border-radius:12px; padding:14px 16px; margin-bottom:18px; display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px;">
+        <div>
+          <div style="font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--slate-500);">Customer Care Phone</div>
+          <a href="tel:${bs.support_phone || ''}" style="font-size:0.98rem; font-weight:800; color:var(--green-800);">${bs.support_phone || 'Not configured'}</a>
+        </div>
+        <div>
+          <div style="font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--slate-500);">Customer Care Gmail</div>
+          <a href="mailto:${bs.support_email || ''}" style="font-size:0.95rem; font-weight:700; color:var(--green-800);">${bs.support_email || 'Not configured'}</a>
+        </div>
+        <div>
+          <div style="font-size:0.75rem; text-transform:uppercase; font-weight:700; color:var(--slate-500);">Support Hours</div>
+          <div style="font-size:0.9rem; font-weight:600; color:var(--slate-700);">${bs.support_hours || '9:00 AM – 9:00 PM'}</div>
+        </div>
+      </div>
       <form id="sup-form" style="max-width:460px; margin-bottom:20px;">
         <div class="field-group"><label>Subject</label><input type="text" id="sup-sub" required placeholder="Order or product question" /></div>
         <div class="field-group"><label>Message</label><textarea id="sup-msg" rows="3" required></textarea></div>
@@ -544,3 +575,33 @@ if (ua2faForm) {
     }
   }
 })();
+
+window.cancelCustomerOrder = async (orderNumber) => {
+  if (!confirm(`Cancel order ${orderNumber}? Stock will be restored automatically.`)) return;
+  try {
+    const res = await custApi(`/api/public/orders/${encodeURIComponent(orderNumber)}/cancel`, { method: 'POST' });
+    showToast(res.message || 'Order cancelled');
+    loadDashboard();
+  } catch (err) {
+    showToast(err.message || 'Could not cancel order', 'error');
+  }
+};
+
+function applyAccountTheme(theme) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', t);
+  const label = t === 'dark' ? '☀️ Light' : '🌙 Dark';
+  ['acc-theme-btn', 'acc-auth-theme-btn'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = label;
+  });
+}
+
+window.toggleAccountTheme = () => {
+  const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  const next = current === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('aks_theme', next);
+  applyAccountTheme(next);
+};
+
+applyAccountTheme(localStorage.getItem('aks_theme') || 'light');

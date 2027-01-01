@@ -24,8 +24,8 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // Static assets & bundled html5-qrcode library
-app.use(express.static(path.join(__dirname, '../public')));
-app.use('/lib', express.static(path.join(__dirname, '../node_modules/html5-qrcode')));
+app.use(express.static(path.join(__dirname, '../public'), { maxAge: '1d', etag: true }));
+app.use('/lib', express.static(path.join(__dirname, '../node_modules/html5-qrcode'), { maxAge: '7d', etag: true }));
 
 // Real-time SSE stream
 app.get('/api/events', addSseClient);

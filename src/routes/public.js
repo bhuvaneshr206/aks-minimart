@@ -290,10 +290,11 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     const deliveryFee = subtotal >= 499 ? 0 : 30;
     const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
     const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
+    const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
 
     const orderRes = db.prepare(`
-      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
     `).run(
       orderNumber,
       req.customer.id,
@@ -308,10 +309,20 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       totalAmount,
       finalPaymentMethod,
       initialPaymentStatus,
-      payment_ref ? String(payment_ref).trim() : null
+      payment_ref ? String(payment_ref).trim() : null,
+      deliveryOtp
     );
 
     const orderId = orderRes.lastInsertRowid;
+
+    db.prepare(`
+      INSERT INTO customer_notifications (customer_id, title, message, type)
+      VALUES (?, ?, ?, 'info')
+    `).run(
+      req.customer.id,
+      `Order Placed – ${orderNumber}`,
+      `Your Delivery OTP is ${deliveryOtp}. Share this 4-digit OTP with the delivery rider to confirm delivery.`
+    );
 
     const insertItem = db.prepare(`
       INSERT INTO order_items (order_id, product_id, variant_id, product_name, unit_price, mrp, quantity, line_total)
@@ -344,6 +355,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     return {
       id: orderId,
       order_number: orderNumber,
+      delivery_otp: deliveryOtp,
       subtotal,
       delivery_fee: deliveryFee,
       total_amount: totalAmount,

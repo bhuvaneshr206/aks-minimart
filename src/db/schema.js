@@ -520,6 +520,7 @@ function initSchema() {
   safeAddColumn('orders', 'payment_ref TEXT');
   safeAddColumn('orders', 'delivery_lat REAL');
   safeAddColumn('orders', 'delivery_lng REAL');
+  safeAddColumn('orders', 'delivery_otp TEXT');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS payment_settings (

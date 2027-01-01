@@ -396,12 +396,12 @@ document.getElementById('search-input').addEventListener('input', (e) => {
 let deliveryMap = null;
 let deliveryMarker = null;
 
-function setMapPin(lat, lng) {
+async function setMapPin(lat, lng) {
   state.pinnedLat = Number(lat.toFixed(6));
   state.pinnedLng = Number(lng.toFixed(6));
   const coordsEl = document.getElementById('map-pin-coords');
   if (coordsEl) {
-    coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng}`;
+    coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng} (Fetching address...)`;
   }
   if (deliveryMap) {
     if (deliveryMarker) {
@@ -414,6 +414,23 @@ function setMapPin(lat, lng) {
       });
     }
     deliveryMap.setView([lat, lng], 15);
+  }
+
+  // Automatically fill Area & Full Delivery Address from pinned map coordinates
+  try {
+    const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+    if (resp.ok) {
+      const geo = await resp.json();
+      const addr = geo.address || {};
+      const areaName = addr.suburb || addr.neighbourhood || addr.town || addr.city || addr.village || addr.state_district || 'Pinned Area';
+      const locInput = document.getElementById('cust-location');
+      const addrInput = document.getElementById('cust-address');
+      if (locInput) locInput.value = areaName;
+      if (addrInput && geo.display_name) addrInput.value = geo.display_name;
+      if (coordsEl) coordsEl.textContent = `Pinned: ${areaName} (${state.pinnedLat}, ${state.pinnedLng})`;
+    }
+  } catch (_) {
+    if (coordsEl) coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng}`;
   }
 }
 
@@ -604,6 +621,10 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
       <div style="font-size:2.4rem; margin-bottom:8px;">✅</div>
       <h4 style="font-size:1.2rem; font-weight:800; color:var(--green-800);">Order Placed Successfully!</h4>
       <p style="margin:6px 0; font-size:0.95rem;">Order ID: <strong>${data.order.order_number}</strong></p>
+      <div style="background:var(--green-50); border:1px dashed var(--green-600); padding:10px; border-radius:8px; margin:10px auto; max-width:260px;">
+        <div style="font-size:0.78rem; color:var(--slate-600);">Share with Delivery Rider</div>
+        <div style="font-size:1.25rem; font-weight:800; color:var(--green-800); letter-spacing:3px;">Delivery OTP: ${data.order.delivery_otp || '----'}</div>
+      </div>
       <p style="color:var(--slate-600); font-size:0.86rem;">Payment: <strong>${paymentMethod}</strong> • Total: <strong>${fmtINR(data.order.total_amount)}</strong></p>
       <div style="display:flex; gap:8px; justify-content:center; margin-top:14px; flex-wrap:wrap;">
         <a href="/account?view=dashboard" class="btn btn-outline-green">View in My Orders →</a>
@@ -615,6 +636,22 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     btn.textContent = 'Place Order (Backend Verified)';
   }
 });
+
+window.toggleTheme = () => {
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const next = isDark ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('aks_theme', next);
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.textContent = next === 'dark' ? '☀️ Light' : '🌙 Dark';
+};
+
+(function applySavedTheme() {
+  const saved = localStorage.getItem('aks_theme') || 'light';
+  document.documentElement.setAttribute('data-theme', saved);
+  const btn = document.getElementById('theme-toggle-btn');
+  if (btn) btn.textContent = saved === 'dark' ? '☀️ Light' : '🌙 Dark';
+})();
 
 async function refreshCustomerHeader() {
   const token = localStorage.getItem('aks_customer_token');

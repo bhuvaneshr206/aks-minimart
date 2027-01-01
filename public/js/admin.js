@@ -1689,7 +1689,11 @@ async function renderOrdersSection() {
               <tr>
                 <td><strong>${o.order_number}</strong></td>
                 <td>${o.customer_name}<div style="font-size:0.75rem; color:var(--slate-500);">${o.customer_phone}</div></td>
-                <td>${o.delivery_location}${o.delivery_lat ? `<div style="font-size:0.72rem; color:var(--slate-500);">${o.delivery_lat}, ${o.delivery_lng}</div>` : ''}</td>
+                <td>
+                  <div>${o.delivery_location}</div>
+                  <div style="font-size:0.74rem; color:var(--slate-500);">${o.delivery_address}</div>
+                  ${o.delivery_lat && o.delivery_lng ? `<button type="button" class="btn btn-outline-green btn-sm" style="margin-top:4px;" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${String(o.delivery_address || '').replace(/'/g, '')}')">📍 View on Map</button>` : ''}
+                </td>
                 <td>${o.items.map((it) => `${it.product_name} × ${it.quantity}`).join(', ')}</td>
                 <td><strong>${fmtINR(o.total_amount)}</strong></td>
                 <td>
@@ -1703,7 +1707,7 @@ async function renderOrdersSection() {
                 <td><span class="badge badge-${o.status === 'cancelled' ? 'red' : 'green'}">${o.status.replace(/_/g, ' ')}</span></td>
                 <td>
                   ${can('orders:manage') ? `
-                    <select onchange="updateOrderStatus(${o.id}, this.value)" style="padding:4px 8px; border-radius:6px;">
+                    <select onchange="updateOrderStatus(${o.id}, this.value, ${Boolean(o.delivery_otp)})" style="padding:4px 8px; border-radius:6px;">
                       ${['placed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
                     </select>
                   ` : '-'}
@@ -1717,6 +1721,25 @@ async function renderOrdersSection() {
   `;
 }
 
+let adminOrderMap = null;
+window.viewOrderMap = (orderNum, lat, lng, address) => {
+  document.getElementById('order-map-title').textContent = `Delivery Map – ${orderNum}`;
+  document.getElementById('order-map-info').textContent = `${address} (${lat}, ${lng})`;
+  document.getElementById('order-map-ext').innerHTML = `<a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" class="btn btn-outline-green btn-sm">Open in Google Maps ↗</a>`;
+  document.getElementById('order-map-overlay').classList.add('open');
+
+  if (window.L) {
+    setTimeout(() => {
+      if (adminOrderMap) {
+        adminOrderMap.remove();
+      }
+      adminOrderMap = L.map('admin-order-map').setView([lat, lng], 16);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(adminOrderMap);
+      L.marker([lat, lng]).addTo(adminOrderMap).bindPopup(`<strong>${orderNum}</strong><br/>${address}`).openPopup();
+    }, 150);
+  }
+};
+
 window.verifyBankPayment = async (orderId) => {
   try {
     const res = await api(`/api/admin/orders/${orderId}/verify-payment`, { method: 'PATCH' });
@@ -1727,15 +1750,41 @@ window.verifyBankPayment = async (orderId) => {
   }
 };
 
-window.updateOrderStatus = async (orderId, status) => {
+window.updateOrderStatus = async (orderId, status, hasOtp = false) => {
+  let delivery_otp = undefined;
+  if (status === 'delivered' && hasOtp) {
+    const entered = prompt('Enter the customer\'s 4-digit Delivery OTP to confirm delivery:');
+    if (entered === null) {
+      renderOrdersSection();
+      return;
+    }
+    delivery_otp = entered.trim();
+  }
   try {
-    await api(`/api/admin/orders/${orderId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+    await api(`/api/admin/orders/${orderId}/status`, { method: 'PATCH', body: JSON.stringify({ status, delivery_otp }) });
     showToast(`Order status updated to ${status}.`);
     renderOrdersSection();
   } catch (err) {
     showToast(err.message, 'error');
+    renderOrdersSection();
   }
 };
+
+window.toggleAdminTheme = () => {
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const next = isDark ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  localStorage.setItem('aks_theme', next);
+  const btn = document.getElementById('admin-theme-btn');
+  if (btn) btn.textContent = next === 'dark' ? '☀️ Light' : '🌙 Dark';
+};
+
+(function applyAdminTheme() {
+  const saved = localStorage.getItem('aks_theme') || 'light';
+  document.documentElement.setAttribute('data-theme', saved);
+  const btn = document.getElementById('admin-theme-btn');
+  if (btn) btn.textContent = saved === 'dark' ? '☀️ Light' : '🌙 Dark';
+})();
 
 // ---------------- 6B. PAYMENT & QR SETTINGS ----------------
 async function renderPaymentsSection() {

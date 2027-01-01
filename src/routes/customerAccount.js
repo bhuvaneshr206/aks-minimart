@@ -30,8 +30,10 @@ router.get('/dashboard', (req, res) => {
   const coupons = db.prepare('SELECT * FROM coupons WHERE is_active = 1').all();
   const notifications = db.prepare('SELECT * FROM customer_notifications WHERE customer_id = ? ORDER BY created_at DESC LIMIT 30').all(cid);
   const tickets = db.prepare('SELECT * FROM support_tickets WHERE customer_id = ? ORDER BY created_at DESC').all(cid);
+  const brandSettings = db.prepare('SELECT store_name, support_phone, support_email, support_hours FROM brand_settings WHERE id = 1').get() || {};
 
   res.json({
+    brand_settings: brandSettings,
     profile: {
       id: req.customer.id,
       full_name: req.customer.full_name,

@@ -7,6 +7,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2315803d'/><text x='16' y='21' font-size='13' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'>AKS</text></svg>" />
   <link rel="stylesheet" href="/css/styles.css" />
   <link rel="stylesheet" href="/css/admin.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 </head>
 <body>
   <!-- First-Time Initial Super Admin Setup Wizard -->
@@ -192,6 +193,7 @@
           <span id="topbar-subtitle" style="font-size:0.78rem; color:var(--slate-500);">AKS MiniMart Central Backend</span>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
+          <button type="button" class="btn btn-secondary btn-sm" id="admin-theme-btn" onclick="toggleAdminTheme()">🌙 Dark</button>
           <span class="badge badge-green" id="usb-wedge-indicator">⌨️ USB/BT Scanner Listening</span>
           <span class="badge badge-blue" id="admin-role-badge">Super Admin</span>
           <span id="admin-user-name" style="font-size:0.86rem; font-weight:600;"></span>
@@ -205,8 +207,22 @@
     </div>
   </div>
 
+  <!-- Order Delivery Map Modal -->
+  <div class="overlay" id="order-map-overlay">
+    <div class="modal-card" style="max-width:560px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3 id="order-map-title" style="font-size:1.1rem; font-weight:700;">Customer Delivery Location</h3>
+        <button onclick="document.getElementById('order-map-overlay').classList.remove('open')" style="font-size:1.25rem; color:var(--slate-500);">✕</button>
+      </div>
+      <div id="order-map-info" style="font-size:0.86rem; color:var(--slate-600); margin-bottom:10px;"></div>
+      <div id="admin-order-map" style="height:280px; width:100%; border-radius:10px; border:1px solid var(--slate-300);"></div>
+      <div id="order-map-ext" style="margin-top:10px; text-align:right;"></div>
+    </div>
+  </div>
+
   <div class="toast-container" id="toast-container"></div>
 
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="/lib/html5-qrcode.min.js"></script>
   <script src="/js/admin.js"></script>
 </body>
