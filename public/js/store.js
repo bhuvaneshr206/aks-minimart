@@ -394,39 +394,12 @@ document.getElementById('search-input').addEventListener('input', (e) => {
 });
 
 let deliveryMap = null;
+let deliveryMapHandle = null;
+let deliveryMapInitPromise = null;
 let deliveryMarker = null;
-let mapEngine = null; // 'google' | 'leaflet'
-let googleMapsPromise = null;
+let deliveryAccuracyCircle = null;
 let autoGpsTried = false;
 let publicZonesCache = [];
-
-async function ensureMapEngine() {
-  if (mapEngine) return mapEngine;
-  try {
-    const cfg = await fetch('/api/public/maps-config').then((r) => r.json());
-    if (cfg && cfg.google_maps_api_key) {
-      if (!window.google || !window.google.maps) {
-        if (!googleMapsPromise) {
-          googleMapsPromise = new Promise((resolve, reject) => {
-            const s = document.createElement('script');
-            s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.google_maps_api_key)}&libraries=places`;
-            s.async = true;
-            s.onload = () => resolve();
-            s.onerror = () => reject(new Error('Google Maps failed to load'));
-            document.head.appendChild(s);
-          });
-        }
-        await googleMapsPromise;
-      }
-      if (window.google && window.google.maps) {
-        mapEngine = 'google';
-        return mapEngine;
-      }
-    }
-  } catch (_) {}
-  mapEngine = 'leaflet';
-  return mapEngine;
-}
 
 let storePaymentSettings = {
   accepting_orders: 1,
@@ -552,49 +525,14 @@ window.dismissDetectedAddress = () => {
 async function reverseGeocodeCoords(lat, lng) {
   const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
   if (geocodeCache.has(key)) return geocodeCache.get(key);
-
-  if (mapEngine === 'google' && window.google && window.google.maps && window.google.maps.Geocoder) {
-    try {
-      const geocoder = new google.maps.Geocoder();
-      const gResult = await new Promise((resolve, reject) => {
-        geocoder.geocode({ location: { lat, lng } }, (results, status) => {
-          if (status === 'OK' && Array.isArray(results) && results.length > 0) resolve(results[0]);
-          else reject(new Error(status));
-        });
-      });
-      const comp = gResult.address_components || [];
-      const pick = (...types) => {
-        const found = comp.find((c) => types.some((t) => c.types.includes(t)));
-        return found ? found.long_name : '';
-      };
-      const parsed = {
-        source: 'google',
-        formatted_address: gResult.formatted_address || '',
-        house_number: pick('street_number', 'premise'),
-        street: pick('route', 'sublocality_level_2'),
-        locality: pick('sublocality_level_1', 'sublocality', 'neighborhood'),
-        city: pick('locality', 'administrative_area_level_3'),
-        district: pick('administrative_area_level_2'),
-        state: pick('administrative_area_level_1'),
-        pincode: pick('postal_code'),
-      };
-      geocodeCache.set(key, parsed);
-      return parsed;
-    } catch (_) {}
-  }
-
-  const resp = await fetch(`/api/public/geocode/reverse?lat=${lat}&lng=${lng}`);
-  if (resp.ok) {
-    const geo = await resp.json();
-    geocodeCache.set(key, geo);
-    return geo;
-  }
-  return null;
+  const geo = await window.AKSMapEngine.reverseGeocode(lat, lng);
+  if (geo) geocodeCache.set(key, geo);
+  return geo;
 }
 
 async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
-  state.pinnedLat = Number(lat.toFixed(6));
-  state.pinnedLng = Number(lng.toFixed(6));
+  state.pinnedLat = Number(Number(lat).toFixed(6));
+  state.pinnedLng = Number(Number(lng).toFixed(6));
   if (accuracyM !== null && Number.isFinite(Number(accuracyM))) {
     state.pinnedAccuracyM = Math.round(Number(accuracyM));
   } else if (accuracyM === null) {
@@ -608,47 +546,52 @@ async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
     coordsEl.textContent = `📍 ${state.pinnedLat}, ${state.pinnedLng} (Fetching address...)`;
   }
   if (accEl) {
-    if (state.pinnedAccuracyM) {
-      const isPoor = state.pinnedAccuracyM > 500;
-      accEl.style.color = isPoor ? '#b45309' : 'var(--green-800)';
-      accEl.textContent = `Reported Accuracy: ${formatAccuracyLabel(state.pinnedAccuracyM)}${isPoor ? ' • Low accuracy' : ''}`;
+    if (state.pinnedAccuracyM !== null) {
+      const q = window.AKSMapEngine.getAccuracyQuality(state.pinnedAccuracyM);
+      accEl.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
+      accEl.textContent = `GPS Accuracy: ${q.label}`;
     } else {
       accEl.style.color = 'var(--slate-600)';
       accEl.textContent = 'Manual Pin';
     }
   }
 
-  if (deliveryMap) {
-    if (mapEngine === 'google') {
-      const pos = { lat: state.pinnedLat, lng: state.pinnedLng };
-      if (deliveryMarker) {
-        deliveryMarker.setPosition(pos);
-      } else {
-        deliveryMarker = new google.maps.Marker({
-          position: pos,
-          map: deliveryMap,
-          draggable: true,
-          title: 'Drag to your exact house / building',
-        });
-        deliveryMarker.addListener('dragend', () => {
-          const p = deliveryMarker.getPosition();
-          setMapPin(p.lat(), p.lng(), null, null);
-        });
-      }
-      deliveryMap.panTo(pos);
-      if (deliveryMap.getZoom() < 15) deliveryMap.setZoom(16);
+  if (deliveryMap && window.L) {
+    if (deliveryMarker) {
+      deliveryMarker.setLatLng([state.pinnedLat, state.pinnedLng]);
     } else {
-      if (deliveryMarker) {
-        deliveryMarker.setLatLng([state.pinnedLat, state.pinnedLng]);
-      } else {
-        deliveryMarker = L.marker([state.pinnedLat, state.pinnedLng], { draggable: true }).addTo(deliveryMap);
-        deliveryMarker.on('dragend', () => {
-          const p = deliveryMarker.getLatLng();
-          setMapPin(p.lat, p.lng, null, null);
-        });
-      }
-      deliveryMap.setView([state.pinnedLat, state.pinnedLng], Math.max(deliveryMap.getZoom(), 15));
+      deliveryMarker = L.marker([state.pinnedLat, state.pinnedLng], {
+        draggable: true,
+        autoPan: true,
+      }).addTo(deliveryMap);
+      deliveryMarker.on('dragend', () => {
+        const p = deliveryMarker.getLatLng();
+        setMapPin(p.lat, p.lng, null, null);
+      });
     }
+
+    if (deliveryAccuracyCircle) {
+      deliveryMap.removeLayer(deliveryAccuracyCircle);
+      deliveryAccuracyCircle = null;
+    }
+    if (state.pinnedAccuracyM && state.pinnedAccuracyM <= 5000) {
+      const isPoor = state.pinnedAccuracyM > 500;
+      deliveryAccuracyCircle = L.circle([state.pinnedLat, state.pinnedLng], {
+        radius: state.pinnedAccuracyM,
+        color: isPoor ? '#d97706' : '#16a34a',
+        fillColor: isPoor ? '#f59e0b' : '#22c55e',
+        fillOpacity: 0.12,
+        weight: 1,
+        interactive: false,
+      }).addTo(deliveryMap);
+    }
+
+    const targetZoom = state.pinnedAccuracyM && state.pinnedAccuracyM > 3000
+      ? 12
+      : state.pinnedAccuracyM && state.pinnedAccuracyM > 500
+        ? 14
+        : Math.max(deliveryMap.getZoom(), 16);
+    deliveryMap.setView([state.pinnedLat, state.pinnedLng], targetZoom, { animate: true });
   }
 
   checkDeliveryZoneForCoords(state.pinnedLat, state.pinnedLng);
@@ -713,65 +656,27 @@ async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
 
 window.lookupPincodeAndPinMap = async () => {
   const pinInput = document.getElementById('cust-pincode');
+  const resultsEl = document.getElementById('cust-search-results');
   const raw = (pinInput ? pinInput.value : '').trim();
-  if (!raw || raw.length < 3) {
-    return showToast('Enter a 6-digit Pin Code, street, or Village / Town name.', 'warning');
+  if (!raw || raw.length < 2) {
+    return showToast('Enter a street, building, locality, or 6-digit PIN code.', 'warning');
   }
   const coordsEl = document.getElementById('map-pin-coords');
-  const isPin = /^\d{6}$/.test(raw);
   if (coordsEl) coordsEl.textContent = `Searching "${raw}" on map...`;
 
-  let postInfo = { pincode: isPin ? raw : '', name: '' };
-  if (isPin) {
-    try {
-      const poRes = await fetch(`https://api.postalpincode.in/pincode/${raw}`);
-      if (poRes.ok) {
-        const poData = await poRes.json();
-        const offices = poData && poData[0] && poData[0].PostOffice;
-        if (Array.isArray(offices) && offices.length > 0) {
-          const po = offices[0];
-          postInfo = { pincode: raw, name: `${po.Name} Post` };
-        }
-      }
-    } catch (_) {}
-  }
-
-  if (mapEngine === 'google' && window.google && window.google.maps && window.google.maps.Geocoder) {
-    try {
-      const geocoder = new google.maps.Geocoder();
-      const loc = await new Promise((resolve, reject) => {
-        geocoder.geocode({ address: raw, componentRestrictions: { country: 'IN' } }, (results, status) => {
-          if (status === 'OK' && Array.isArray(results) && results.length > 0 && results[0].geometry) {
-            resolve(results[0].geometry.location);
-          } else {
-            reject(new Error(status));
-          }
-        });
-      });
-      await setMapPin(loc.lat(), loc.lng(), postInfo, null);
-      showToast(`Pinned "${raw}" on Google Maps!`);
-      return;
-    } catch (_) {}
-  }
-
   try {
-    const searchUrl = isPin
-      ? `https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(raw)}&country=India&format=jsonv2&limit=1`
-      : `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=1`;
-    const nomRes = await fetch(searchUrl);
-    if (nomRes.ok) {
-      const places = await nomRes.json();
-      if (Array.isArray(places) && places.length > 0) {
-        const place = places[0];
-        if (!isPin && !postInfo.name) postInfo.name = raw;
-        await setMapPin(parseFloat(place.lat), parseFloat(place.lon), postInfo, null);
-        showToast(`Pinned ${place.name || raw} on map!`);
-        return;
-      }
+    const places = await window.AKSMapEngine.searchAddress(raw);
+    if (Array.isArray(places) && places.length > 0) {
+      if (resultsEl) resultsEl.style.display = 'none';
+      const first = places[0];
+      await setMapPin(first.lat, first.lng, { pincode: first.pincode, name: first.locality || first.name }, null);
+      showToast(`Pinned ${first.name || raw} on map!`);
+      return;
     }
   } catch (_) {}
 
-  showToast(`Could not find "${raw}" on map. Try another spelling or 6-digit Pin Code.`, 'warning');
+  if (coordsEl) coordsEl.textContent = `No map match for "${raw}". Tap or drag the map pin manually.`;
+  showToast(`Could not find "${raw}" on map. Try another spelling or 6-digit PIN code.`, 'warning');
 };
 
 async function loadAndDrawPublicZones() {
@@ -779,29 +684,16 @@ async function loadAndDrawPublicZones() {
     const res = await fetch('/api/public/delivery-zones');
     const data = await res.json();
     publicZonesCache = data.zones || [];
-    if (!deliveryMap) return;
+    if (!deliveryMap || !window.L) return;
     for (const z of publicZonesCache) {
       if (!Array.isArray(z.polygon) || z.polygon.length < 3) continue;
       const strokeColor = z.status === 'coming_soon' ? '#f59e0b' : (z.color || '#16a34a');
-      if (mapEngine === 'google') {
-        new google.maps.Polygon({
-          paths: z.polygon,
-          strokeColor,
-          strokeOpacity: 0.85,
-          strokeWeight: 2,
-          fillColor: strokeColor,
-          fillOpacity: 0.14,
-          clickable: false,
-          map: deliveryMap,
-        });
-      } else {
-        L.polygon(z.polygon.map((p) => [p.lat, p.lng]), {
-          color: strokeColor,
-          weight: 2,
-          fillOpacity: 0.14,
-          interactive: false,
-        }).addTo(deliveryMap);
-      }
+      L.polygon(z.polygon.map((p) => [p.lat, p.lng]), {
+        color: strokeColor,
+        weight: 2,
+        fillOpacity: 0.14,
+        interactive: false,
+      }).addTo(deliveryMap);
     }
   } catch (_) {}
 }
@@ -809,10 +701,6 @@ async function loadAndDrawPublicZones() {
 async function initDeliveryMap() {
   const mapEl = document.getElementById('delivery-map');
   if (!mapEl) return;
-
-  await ensureMapEngine();
-  const startLat = state.pinnedLat || 11.4547;
-  const startLng = state.pinnedLng || 77.4422;
 
   const locInput = document.getElementById('cust-location');
   const addrInput = document.getElementById('cust-address');
@@ -825,93 +713,70 @@ async function initDeliveryMap() {
     addrInput.addEventListener('input', () => { state.addressManuallyEdited = true; });
   }
 
-  if (!deliveryMap) {
-    if (mapEngine === 'google') {
-      deliveryMap = new google.maps.Map(mapEl, {
-        center: { lat: startLat, lng: startLng },
-        zoom: 14,
-        mapTypeControl: true,
-        streetViewControl: false,
-        fullscreenControl: false,
-        gestureHandling: 'greedy',
-      });
-      deliveryMap.addListener('click', (e) => {
-        setMapPin(e.latLng.lat(), e.latLng.lng(), null, null);
-      });
-      const searchInput = document.getElementById('cust-pincode');
-      if (searchInput && google.maps.places) {
-        const ac = new google.maps.places.Autocomplete(searchInput, { componentRestrictions: { country: 'in' } });
-        ac.addListener('place_changed', () => {
-          const place = ac.getPlace();
-          if (place && place.geometry && place.geometry.location) {
-            setMapPin(place.geometry.location.lat(), place.geometry.location.lng(), null, null);
-          }
-        });
-      }
-    } else if (window.L) {
-      deliveryMap = L.map('delivery-map').setView([startLat, startLng], 13);
-      custStreetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap',
-        maxZoom: 19,
-      });
-      custSatelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        attribution: '&copy; Esri Satellite',
-        maxZoom: 19,
-      });
-      custStreetLayer.addTo(deliveryMap);
-      L.control.layers({ 'Street Map': custStreetLayer, 'Satellite': custSatelliteLayer }, null, { position: 'topright' }).addTo(deliveryMap);
-      deliveryMap.on('click', (e) => {
-        setMapPin(e.latlng.lat, e.latlng.lng, null, null);
-      });
-    }
-    await loadAndDrawPublicZones();
+  const searchInput = document.getElementById('cust-pincode');
+  const resultsEl = document.getElementById('cust-search-results');
+  if (searchInput && resultsEl && window.AKSMapEngine) {
+    window.AKSMapEngine.attachAddressAutocomplete({
+      inputEl: searchInput,
+      resultsEl,
+      onSelect: (place) => {
+        searchInput.value = place.display_name || place.name || '';
+        setMapPin(place.lat, place.lng, { pincode: place.pincode, name: place.locality || place.name }, null);
+      },
+    });
   }
 
-  if (mapEngine === 'leaflet' && deliveryMap) {
+  if (!deliveryMap) {
+    if (!deliveryMapInitPromise) {
+      deliveryMapInitPromise = (async () => {
+        const cfg = await window.AKSMapEngine.getMapsConfig();
+        const defaultCenter = cfg.default_center || [11.4547, 77.4422];
+        const startLat = state.pinnedLat || defaultCenter[0];
+        const startLng = state.pinnedLng || defaultCenter[1];
+        deliveryMapHandle = await window.AKSMapEngine.createMap('delivery-map', {
+          center: [startLat, startLng],
+          zoom: state.pinnedLat ? 16 : 13,
+        });
+        if (deliveryMapHandle && deliveryMapHandle.map) {
+          deliveryMap = deliveryMapHandle.map;
+          deliveryMap.on('click', (e) => {
+            setMapPin(e.latlng.lat, e.latlng.lng, null, null);
+          });
+          await loadAndDrawPublicZones();
+        }
+      })();
+    }
+    await deliveryMapInitPromise;
+  }
+
+  if (deliveryMap) {
     setTimeout(() => deliveryMap.invalidateSize(), 150);
-    setTimeout(() => deliveryMap.invalidateSize(), 450);
+    setTimeout(() => deliveryMap.invalidateSize(), 400);
   }
 
   if (!autoGpsTried && !state.pinnedLat && navigator.geolocation) {
     autoGpsTried = true;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (pos.coords && pos.coords.accuracy <= 2000) {
+    window.AKSMapEngine.requestHighAccuracyGps({
+      maxWaitMs: 6000,
+      onSuccess: (pos) => {
+        if (pos.coords && pos.coords.accuracy <= 1500 && !state.pinnedLat) {
           state.lastGpsLat = pos.coords.latitude;
           state.lastGpsLng = pos.coords.longitude;
           setMapPin(pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
         }
       },
-      () => {},
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
+    });
   }
 }
 
-let custStreetLayer = null;
-let custSatelliteLayer = null;
-let custSatelliteActive = false;
-
 window.toggleCustomerSatellite = () => {
   const btn = document.getElementById('cust-sat-btn');
-  if (mapEngine === 'google' && deliveryMap && window.google && window.google.maps) {
-    custSatelliteActive = !custSatelliteActive;
-    deliveryMap.setMapTypeId(custSatelliteActive ? 'hybrid' : 'roadmap');
-    if (btn) btn.textContent = custSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
-    return;
-  }
-  if (deliveryMap && custStreetLayer && custSatelliteLayer) {
-    custSatelliteActive = !custSatelliteActive;
-    if (custSatelliteActive) {
-      if (deliveryMap.hasLayer(custStreetLayer)) deliveryMap.removeLayer(custStreetLayer);
-      custSatelliteLayer.addTo(deliveryMap);
-    } else {
-      if (deliveryMap.hasLayer(custSatelliteLayer)) deliveryMap.removeLayer(custSatelliteLayer);
-      custStreetLayer.addTo(deliveryMap);
-    }
-    if (btn) btn.textContent = custSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
-  }
+  if (!deliveryMapHandle) return;
+  const sat = deliveryMapHandle.toggleSatellite();
+  if (btn) btn.textContent = sat ? '🗺️ Street Map' : '🛰️ Satellite';
 };
+
+let cancelActiveCustGps = null;
 
 window.useCurrentGpsLocation = () => {
   const coordsEl = document.getElementById('map-pin-coords');
@@ -919,9 +784,14 @@ window.useCurrentGpsLocation = () => {
   const retryBtn = document.getElementById('cust-retry-gps-btn');
   const helpEl = document.getElementById('map-gps-help');
 
+  if (cancelActiveCustGps) {
+    cancelActiveCustGps();
+    cancelActiveCustGps = null;
+  }
+
   if (!navigator.geolocation) {
     if (coordsEl) coordsEl.textContent = 'GPS not supported on this device. Search or tap the map 📍';
-    if (accEl) accEl.textContent = '';
+    if (accEl) accEl.textContent = 'GPS Unavailable';
     if (helpEl) {
       helpEl.style.display = 'block';
       helpEl.innerHTML = 'Your browser does not support GPS. Please search your area or drag the pin on the map.';
@@ -929,12 +799,23 @@ window.useCurrentGpsLocation = () => {
     return showToast('GPS is not supported on this device. Search or tap the map.', 'warning');
   }
 
-  if (coordsEl) coordsEl.textContent = 'Requesting device GPS location... (Allow Location if prompted)';
-  if (accEl) accEl.textContent = 'Waiting for GPS...';
+  if (coordsEl) coordsEl.textContent = 'Acquiring precise device GPS... (Allow Location if prompted)';
+  if (accEl) {
+    accEl.style.color = 'var(--slate-600)';
+    accEl.textContent = 'Locking GPS...';
+  }
   if (helpEl) helpEl.style.display = 'none';
 
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
+  cancelActiveCustGps = window.AKSMapEngine.requestHighAccuracyGps({
+    maxWaitMs: 9000,
+    onProgress: (pos) => {
+      const acc = Math.round(pos.coords.accuracy || 0);
+      if (accEl && acc > 45) {
+        accEl.textContent = `Refining GPS (${window.AKSMapEngine.formatAccuracy(acc)})...`;
+      }
+    },
+    onSuccess: (pos) => {
+      cancelActiveCustGps = null;
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       const acc = Math.round(pos.coords.accuracy || 0);
@@ -942,42 +823,37 @@ window.useCurrentGpsLocation = () => {
       state.lastGpsLng = lng;
       setMapPin(lat, lng, null, acc);
 
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
       if (acc > 500) {
-        if (retryBtn) retryBtn.style.display = 'inline-flex';
         if (helpEl) {
           helpEl.style.display = 'block';
           helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not precise GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
-            ${getPreciseLocationInstructionsHtml()}
+            <strong>Low GPS Accuracy (${formatAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry GPS</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
+            ${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}
           `;
         }
-        showToast(`Approximate location only (${formatAccuracyLabel(acc)}). Retry Location or drag pin manually.`, 'warning');
+        showToast(`Approximate location only (${formatAccuracyLabel(acc)}). Retry GPS or drag pin manually.`, 'warning');
       } else {
-        if (retryBtn) retryBtn.style.display = 'inline-flex';
         if (helpEl) helpEl.style.display = 'none';
-        showToast(`Location detected (${formatAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
+        showToast(`GPS location detected (${formatAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
       }
     },
-    (err) => {
+    onError: (err) => {
+      cancelActiveCustGps = null;
       if (retryBtn) retryBtn.style.display = 'inline-flex';
-      let msg = 'Unable to detect GPS location.';
-      if (err && err.code === 1) {
-        msg = 'Location permission denied. Allow Location in browser settings, then click Retry Location.';
-      } else if (err && err.code === 2) {
-        msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry Location or drag the pin.';
-      } else if (err && err.code === 3) {
-        msg = 'GPS request timed out. Move near a window or outdoors and click Retry Location, or search/tap the map.';
-      }
+      const msg = (err && err.message) || 'Unable to detect GPS location.';
       if (coordsEl) coordsEl.textContent = msg;
-      if (accEl) accEl.textContent = 'GPS Unavailable';
+      if (accEl) {
+        accEl.style.color = '#991b1b';
+        accEl.textContent = 'GPS Unavailable';
+      }
       if (helpEl) {
         helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${getPreciseLocationInstructionsHtml()}`;
+        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}`;
       }
       showToast(msg, 'warning');
     },
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-  );
+  });
 };
 
 window.recenterGpsPin = () => {
@@ -994,7 +870,7 @@ window.toggleFullscreenMap = () => {
   if (!wrap) return;
   const active = wrap.classList.toggle('map-fullscreen-active');
   if (btn) btn.textContent = active ? '✕ Done Map' : '⛶ Full Map';
-  if (mapEngine === 'leaflet' && deliveryMap) {
+  if (deliveryMap) {
     setTimeout(() => deliveryMap.invalidateSize(), 150);
   }
 };

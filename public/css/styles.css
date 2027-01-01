@@ -836,3 +836,29 @@ input, select, textarea {
   height: auto !important;
   min-height: 60vh !important;
 }
+
+.aks-ac-item:hover,
+.aks-ac-item:focus-visible {
+  background: #f1f5f9 !important;
+  outline: none;
+}
+
+.leaflet-control-zoom a {
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+  font-size: 18px !important;
+}
+
+@media (max-width: 640px) {
+  .leaflet-control-zoom a {
+    width: 38px !important;
+    height: 38px !important;
+    line-height: 38px !important;
+  }
+  #checkout-map-wrapper .btn-sm {
+    min-height: 36px;
+    padding: 6px 10px;
+  }
+}
+

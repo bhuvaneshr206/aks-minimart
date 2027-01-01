@@ -191,21 +191,24 @@
           </div>
         </div>
 
-        <!-- Interactive Google Maps / GPS Pin Picker -->
+        <!-- Interactive OpenFreeMap / Leaflet GPS Pin Picker -->
         <div id="checkout-map-wrapper">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
             <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry Location</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry GPS</button>
               <button type="button" class="btn btn-secondary btn-sm" id="cust-sat-btn" onclick="toggleCustomerSatellite()">🛰️ Satellite</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
               <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
             </div>
           </div>
-          <div style="display:flex; gap:8px; margin-bottom:8px;">
-            <input type="text" id="cust-pincode" placeholder="Search Village, Street, Landmark, or 6-digit Pin Code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
-            <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
+          <div style="position:relative; margin-bottom:8px;">
+            <div style="display:flex; gap:8px;">
+              <input type="text" id="cust-pincode" autocomplete="off" placeholder="Search street, building, locality, or 6-digit PIN code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
+            </div>
+            <div id="cust-search-results" style="display:none; position:absolute; left:0; right:0; top:100%; margin-top:4px; background:#fff; border:1px solid var(--slate-300); border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.14); max-height:220px; overflow-y:auto; z-index:900;"></div>
           </div>
           <div id="delivery-map" style="height:220px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; font-size:0.76rem;">
@@ -301,7 +304,7 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/lib/leaflet/leaflet.js"></script>
-  <script src="/js/store.js?v=7"></script>
+  <script src="/js/map-engine.js?v=1"></script>
+  <script src="/js/store.js?v=8"></script>
 </body>
 </html>

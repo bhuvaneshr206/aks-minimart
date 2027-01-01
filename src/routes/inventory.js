@@ -551,6 +551,21 @@ router.patch('/coupons/:id/toggle', requirePermission('orders:manage'), (req, re
   res.json({ ok: true, is_active: Boolean(next) });
 });
 
+// Customer Delivery Pins (saved addresses with GPS coordinates)
+router.get('/customer-pins', requirePermission('dashboard:view'), (req, res) => {
+  const pins = db.prepare(`
+    SELECT ca.id, ca.customer_id, ca.label, ca.recipient_name, ca.phone,
+           ca.delivery_location, ca.address_line, ca.pincode, ca.lat, ca.lng, ca.accuracy_m,
+           ca.is_default, c.full_name as customer_name
+    FROM customer_addresses ca
+    JOIN customers c ON c.id = ca.customer_id
+    WHERE ca.lat IS NOT NULL AND ca.lng IS NOT NULL AND c.is_active = 1
+    ORDER BY ca.is_default DESC, ca.id DESC
+    LIMIT 200
+  `).all();
+  res.json({ pins });
+});
+
 // Delivery Zones Management (Polygon geofencing)
 router.get('/delivery-zones', requirePermission('dashboard:view'), (req, res) => {
   const zones = db.prepare('SELECT * FROM delivery_zones ORDER BY id DESC').all().map((z) => {

@@ -1,5 +1,13 @@
-const CACHE_NAME = 'aks-minimart-v3';
-const STATIC_ASSETS = ['/manifest.json'];
+const CACHE_NAME = 'aks-minimart-v4';
+const STATIC_ASSETS = [
+  '/manifest.json',
+  '/js/map-engine.js?v=1',
+  '/lib/leaflet/leaflet.css',
+  '/lib/leaflet/leaflet.js',
+  '/lib/maplibre/maplibre-gl.css',
+  '/lib/maplibre/maplibre-gl.js',
+  '/lib/maplibre-leaflet/leaflet-maplibre-gl.js',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -17,7 +25,28 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) {
+  const url = event.request.url;
+  if (event.request.method !== 'GET' || url.includes('/api/')) {
+    return;
+  }
+  // Never intercept or scrape external map tile providers; let browser HTTP cache respect provider headers
+  if (!url.startsWith(self.location.origin)) {
+    return;
+  }
+  // Cache-first for immutable /lib/ static map bundles
+  if (url.includes('/lib/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
     return;
   }
   event.respondWith(
