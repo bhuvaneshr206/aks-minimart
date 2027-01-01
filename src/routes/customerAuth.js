@@ -42,14 +42,22 @@ function issueCustomerOtp({ purpose, email, payload = {}, ttlMinutes = 10 }) {
   }
 
   const otp = generateOtpCode();
+  const otpHash = hashOtp(otp);
   db.prepare(`
     INSERT INTO email_otps (purpose, email, normalized_email, otp_hash, payload, expires_at)
     VALUES (?, ?, ?, ?, ?, datetime('now', '+' || ? || ' minutes'))
-  `).run(purpose, email.trim(), norm, hashOtp(otp), JSON.stringify(payload), ttlMinutes);
-  return otp;
+  `).run(purpose, email.trim(), norm, otpHash, JSON.stringify(payload), ttlMinutes);
+
+  const otpToken = jwt.sign(
+    { purpose, normalized_email: norm, otp_hash: otpHash, payload },
+    CUSTOMER_JWT_SECRET,
+    { expiresIn: `${ttlMinutes}m`, audience: 'aks-customer-otp' }
+  );
+
+  return { otp, otpToken };
 }
 
-function verifyCustomerOtp({ purpose, email, otp }) {
+function verifyCustomerOtp({ purpose, email, otp, otpToken = null }) {
   const norm = normalizeEmail(email);
   const record = db.prepare(`
     SELECT * FROM email_otps
@@ -57,20 +65,126 @@ function verifyCustomerOtp({ purpose, email, otp }) {
     ORDER BY id DESC LIMIT 1
   `).get(purpose, norm);
 
-  if (!record) return { ok: false, error: 'No active verification code found. Please request a new OTP.' };
-  const expired = db.prepare("SELECT datetime('now') > ? as is_exp").get(record.expires_at).is_exp;
-  if (expired) return { ok: false, error: 'Verification code has expired. Please request a new OTP.' };
-  if (record.attempts >= record.max_attempts) return { ok: false, error: 'Maximum verification attempts exceeded. Request a new OTP.' };
+  if (record) {
+    const expired = db.prepare("SELECT datetime('now') > ? as is_exp").get(record.expires_at).is_exp;
+    if (expired) return { ok: false, error: 'Verification code has expired. Please request a new OTP.' };
+    if (record.attempts >= record.max_attempts) return { ok: false, error: 'Maximum verification attempts exceeded. Request a new OTP.' };
 
-  db.prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?').run(record.id);
-  if (hashOtp(String(otp).trim()) !== record.otp_hash) {
-    return { ok: false, error: `Invalid OTP. ${record.max_attempts - (record.attempts + 1)} attempt(s) left.` };
+    db.prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?').run(record.id);
+    if (hashOtp(String(otp).trim()) !== record.otp_hash) {
+      return { ok: false, error: `Invalid OTP. ${record.max_attempts - (record.attempts + 1)} attempt(s) left.` };
+    }
+    db.prepare("UPDATE email_otps SET used_at = datetime('now') WHERE id = ?").run(record.id);
+    return { ok: true, record };
   }
-  db.prepare("UPDATE email_otps SET used_at = datetime('now') WHERE id = ?").run(record.id);
-  return { ok: true, record };
+
+  // Fallback to signed stateless otpToken (handles serverless cold-starts on Vercel)
+  if (otpToken) {
+    try {
+      const decoded = jwt.verify(otpToken, CUSTOMER_JWT_SECRET, { audience: 'aks-customer-otp' });
+      if (decoded.purpose !== purpose || decoded.normalized_email !== norm) {
+        return { ok: false, error: 'Invalid verification session.' };
+      }
+      if (hashOtp(String(otp).trim()) !== decoded.otp_hash) {
+        return { ok: false, error: 'Invalid OTP.' };
+      }
+      return { ok: true, record: { payload: JSON.stringify(decoded.payload || {}) } };
+    } catch (_) {
+      return { ok: false, error: 'Verification code expired or invalid. Please request a new OTP.' };
+    }
+  }
+
+  return { ok: false, error: 'No active verification code found. Please request a new OTP.' };
 }
 
-// Option 1: Continue with Google (Official Google ID Token verification)
+function upsertGoogleCustomer(googleUser) {
+  const norm = normalizeEmail(googleUser.email);
+  let customer = db.prepare('SELECT * FROM customers WHERE google_sub = ? OR normalized_email = ?').get(googleUser.sub, norm);
+
+  if (customer && customer.deleted_at) {
+    throw new Error('This customer account was deleted.');
+  }
+
+  if (customer) {
+    const providers = new Set(JSON.parse(customer.auth_providers || '[]'));
+    providers.add('google');
+    db.prepare(`
+      UPDATE customers
+      SET google_sub = COALESCE(google_sub, ?),
+          auth_providers = ?,
+          email_verified = 1,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(googleUser.sub, JSON.stringify([...providers]), customer.id);
+    customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customer.id);
+  } else {
+    const r = db.prepare(`
+      INSERT INTO customers (full_name, email, normalized_email, google_sub, auth_providers, email_verified, accepted_terms_at)
+      VALUES (?, ?, ?, ?, '["google"]', 1, CURRENT_TIMESTAMP)
+    `).run(googleUser.name, googleUser.email.trim(), norm, googleUser.sub);
+    customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(r.lastInsertRowid);
+
+    db.prepare(`
+      INSERT INTO customer_notifications (customer_id, title, message, type)
+      VALUES (?, 'Welcome to AKS MiniMart!', 'Your Google account is connected. Enjoy fresh groceries delivered fast.', 'success')
+    `).run(customer.id);
+  }
+  return customer;
+}
+
+// Official Google OAuth 2.0 Redirect Flow
+router.get('/google/start', (req, res) => {
+  if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
+    return res.redirect('/account?auth_error=' + encodeURIComponent('Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel Environment Variables.'));
+  }
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const host = req.headers['x-forwarded-host'] || req.get('host');
+  const redirectUri = `${proto}://${host}/api/customer/auth/google/callback`;
+
+  const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
+  const authUrl = client.generateAuthUrl({
+    access_type: 'online',
+    scope: ['openid', 'email', 'profile'],
+    prompt: 'select_account',
+  });
+  res.redirect(authUrl);
+});
+
+router.get('/google/callback', async (req, res) => {
+  const { code, error } = req.query;
+  if (error || !code) {
+    return res.redirect('/account?auth_error=' + encodeURIComponent(error || 'Google sign-in was cancelled.'));
+  }
+  try {
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host'] || req.get('host');
+    const redirectUri = `${proto}://${host}/api/customer/auth/google/callback`;
+
+    const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
+    const { tokens } = await client.getToken(String(code));
+    const ticket = await client.verifyIdToken({
+      idToken: tokens.id_token,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    if (!payload || !payload.email_verified) {
+      return res.redirect('/account?auth_error=' + encodeURIComponent('Google email is not verified.'));
+    }
+
+    const customer = upsertGoogleCustomer({
+      sub: payload.sub,
+      email: payload.email,
+      name: payload.name || payload.email.split('@')[0],
+    });
+    const token = signCustomerToken(customer);
+    res.cookie('aks_customer_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 });
+    res.redirect('/account?google_token=' + encodeURIComponent(token));
+  } catch (err) {
+    res.redirect('/account?auth_error=' + encodeURIComponent('Google login failed: ' + err.message));
+  }
+});
+
+// Option 1: Continue with Google (ID Token / API)
 router.post('/google', async (req, res) => {
   const { id_token, dev_google_profile } = req.body || {};
   let googleUser = null;
@@ -87,49 +201,16 @@ router.post('/google', async (req, res) => {
       }
       googleUser = { sub: payload.sub, email: payload.email, name: payload.name || payload.email.split('@')[0] };
     } else if (process.env.NODE_ENV !== 'production' && !googleClient && dev_google_profile && dev_google_profile.email) {
-      // Local dev fallback when GOOGLE_CLIENT_ID is not configured (never accepts/stores Google passwords)
       googleUser = {
         sub: dev_google_profile.sub || `dev-google-${normalizeEmail(dev_google_profile.email)}`,
         email: dev_google_profile.email,
         name: dev_google_profile.name || dev_google_profile.email.split('@')[0],
       };
     } else {
-      return res.status(400).json({ error: 'Google ID token is required (configure GOOGLE_CLIENT_ID for live Google OAuth).' });
+      return res.status(400).json({ error: 'Google OAuth requires GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET configured on the server.' });
     }
 
-    const norm = normalizeEmail(googleUser.email);
-    let customer = db.prepare('SELECT * FROM customers WHERE google_sub = ? OR normalized_email = ?').get(googleUser.sub, norm);
-
-    if (customer && customer.deleted_at) {
-      return res.status(403).json({ error: 'This customer account was deleted.' });
-    }
-
-    if (customer) {
-      // Link Google to existing verified customer profile if not already linked
-      const providers = new Set(JSON.parse(customer.auth_providers || '[]'));
-      providers.add('google');
-      db.prepare(`
-        UPDATE customers
-        SET google_sub = COALESCE(google_sub, ?),
-            auth_providers = ?,
-            email_verified = 1,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(googleUser.sub, JSON.stringify([...providers]), customer.id);
-      customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(customer.id);
-    } else {
-      const r = db.prepare(`
-        INSERT INTO customers (full_name, email, normalized_email, google_sub, auth_providers, email_verified, accepted_terms_at)
-        VALUES (?, ?, ?, ?, '["google"]', 1, CURRENT_TIMESTAMP)
-      `).run(googleUser.name, googleUser.email.trim(), norm, googleUser.sub);
-      customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(r.lastInsertRowid);
-
-      db.prepare(`
-        INSERT INTO customer_notifications (customer_id, title, message, type)
-        VALUES (?, 'Welcome to AKS MiniMart!', 'Your Google account is connected. Enjoy fresh groceries delivered fast.', 'success')
-      `).run(customer.id);
-    }
-
+    const customer = upsertGoogleCustomer(googleUser);
     const token = signCustomerToken(customer);
     res.cookie('aks_customer_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 });
     res.json({ token, customer: sanitizeCustomer(customer) });
@@ -176,7 +257,7 @@ router.post('/register/request-otp', async (req, res) => {
 
     // Existing Google-only account -> offer secure OTP account linking instead of duplicate account
     try {
-      const otp = issueCustomerOtp({
+      const { otp, otpToken } = issueCustomerOtp({
         purpose: 'customer_link_google',
         email: email.trim(),
         payload: { customer_id: existing.id, password_hash: passwordHash, mobile: String(mobile).trim() },
@@ -191,6 +272,7 @@ router.post('/register/request-otp', async (req, res) => {
         ok: true,
         requires_account_link: true,
         purpose: 'customer_link_google',
+        otp_token: otpToken,
         message: 'This Gmail is already registered via Continue with Google. Enter the OTP to link password login to your existing profile.',
         ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
         ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
@@ -202,7 +284,7 @@ router.post('/register/request-otp', async (req, res) => {
 
   // New customer registration (account NOT created until OTP is verified)
   try {
-    const otp = issueCustomerOtp({
+    const { otp, otpToken } = issueCustomerOtp({
       purpose: 'customer_register',
       email: email.trim(),
       payload: {
@@ -221,6 +303,7 @@ router.post('/register/request-otp', async (req, res) => {
     res.json({
       ok: true,
       purpose: 'customer_register',
+      otp_token: otpToken,
       message: mailRes.delivered === 'smtp' ? 'A 6-digit verification OTP has been sent to your Gmail address.' : 'Verification OTP generated.',
       ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
       ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
@@ -232,7 +315,7 @@ router.post('/register/request-otp', async (req, res) => {
 
 // Option 2: Customer Registration Step 2 (Verify OTP & Activate Account)
 router.post('/register/verify-otp', (req, res) => {
-  const { email, otp, purpose = 'customer_register' } = req.body || {};
+  const { email, otp, otp_token, purpose = 'customer_register' } = req.body || {};
   if (!isValidGmail(email) || !otp) {
     return res.status(400).json({ error: 'Gmail address and OTP are required.' });
   }
@@ -240,7 +323,7 @@ router.post('/register/verify-otp', (req, res) => {
     return res.status(400).json({ error: 'Invalid verification purpose.' });
   }
 
-  const check = verifyCustomerOtp({ purpose, email, otp });
+  const check = verifyCustomerOtp({ purpose, email, otp, otpToken: otp_token });
   if (!check.ok) {
     return res.status(400).json({ error: check.error });
   }
@@ -328,7 +411,7 @@ router.post('/forgot-password', async (req, res) => {
   }
 
   try {
-    const otp = issueCustomerOtp({ purpose: 'customer_reset_password', email: customer.email });
+    const { otp, otpToken } = issueCustomerOtp({ purpose: 'customer_reset_password', email: customer.email });
     const mailRes = await sendOtpEmail({
       to: customer.email,
       subject: 'AKS MiniMart – Password Reset Code',
@@ -337,8 +420,10 @@ router.post('/forgot-password', async (req, res) => {
     });
     res.json({
       ok: true,
+      otp_token: otpToken,
       message: 'If an account exists for that Gmail, a reset OTP has been sent.',
       ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+      ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
     });
   } catch (err) {
     res.status(429).json({ error: err.message });
@@ -347,7 +432,7 @@ router.post('/forgot-password', async (req, res) => {
 
 // Forgot Password: Verify OTP & Reset Password (invalidates old sessions!)
 router.post('/reset-password', (req, res) => {
-  const { email, otp, new_password, confirm_password } = req.body || {};
+  const { email, otp, otp_token, new_password, confirm_password } = req.body || {};
   if (new_password !== confirm_password) {
     return res.status(400).json({ error: 'Passwords do not match.' });
   }
@@ -362,7 +447,7 @@ router.post('/reset-password', (req, res) => {
     return res.status(400).json({ error: 'Invalid reset request.' });
   }
 
-  const check = verifyCustomerOtp({ purpose: 'customer_reset_password', email: customer.email, otp });
+  const check = verifyCustomerOtp({ purpose: 'customer_reset_password', email: customer.email, otp, otpToken: otp_token });
   if (!check.ok) {
     return res.status(400).json({ error: check.error });
   }

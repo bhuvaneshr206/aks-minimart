@@ -65,29 +65,9 @@ async function custApi(url, opts = {}) {
   return data;
 }
 
-// Option 1: Continue with Google
-window.handleGoogleContinue = async () => {
-  if (custState.googleClientId && window.google?.accounts?.id) {
-    window.google.accounts.id.prompt();
-    return;
-  }
-  const email = prompt('Google Account Picker (Dev Mode)\nEnter your Google Gmail address to continue:');
-  if (!email) return;
-  const name = email.split('@')[0];
-  try {
-    const res = await fetch('/api/customer/auth/google', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dev_google_profile: { email, name } }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Google login failed');
-    custState.token = data.token;
-    localStorage.setItem('aks_customer_token', data.token);
-    loadDashboard();
-  } catch (err) {
-    showToast(err.message, 'error');
-  }
+// Option 1: Continue with Google (Official Google OAuth 2.0 Redirect)
+window.handleGoogleContinue = () => {
+  window.location.href = '/api/customer/auth/google/start';
 };
 
 // Option 2: Gmail + Password Login
@@ -139,6 +119,7 @@ document.getElementById('cust-register-form').addEventListener('submit', async (
 
     custState.pendingRegEmail = email;
     custState.pendingRegPurpose = data.purpose || 'customer_register';
+    custState.pendingOtpToken = data.otp_token || null;
     document.getElementById('otp-msg').innerHTML = data.message +
       (data.dev_otp ? ` <br/>OTP Code: <strong>${data.dev_otp}</strong>` : '') +
       (data.preview_url ? ` • <a href="${data.preview_url}" target="_blank" style="color:var(--green-800); text-decoration:underline;">Open Email Preview</a>` : '');
@@ -161,6 +142,7 @@ document.getElementById('cust-otp-form').addEventListener('submit', async (e) =>
       body: JSON.stringify({
         email: custState.pendingRegEmail,
         otp: document.getElementById('co-otp').value.trim(),
+        otp_token: custState.pendingOtpToken,
         purpose: custState.pendingRegPurpose,
       }),
     });
@@ -502,6 +484,26 @@ if (ua2faForm) {
 }
 
 (async function init() {
+  const params = new URLSearchParams(window.location.search);
+  const googleToken = params.get('google_token');
+  const authError = params.get('auth_error');
+
+  if (googleToken) {
+    custState.token = googleToken;
+    localStorage.setItem('aks_customer_token', googleToken);
+    window.history.replaceState({}, '', '/account');
+  } else if (authError) {
+    window.history.replaceState({}, '', '/account');
+    setTimeout(() => {
+      const errEl = document.getElementById('cl-error');
+      if (errEl) {
+        errEl.textContent = authError;
+        errEl.style.display = 'block';
+      }
+      showToast(authError, 'error');
+    }, 100);
+  }
+
   try {
     const st = await fetch('/api/auth/setup-status').then((r) => r.json());
     custState.googleClientId = st.google_client_id;
@@ -515,7 +517,6 @@ if (ua2faForm) {
     loadDashboard();
   } else {
     document.getElementById('customer-auth-view').style.display = 'flex';
-    const params = new URLSearchParams(window.location.search);
     if (params.get('role') === 'admin') {
       switchLoginRole('admin');
     }
