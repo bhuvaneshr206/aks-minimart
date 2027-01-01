@@ -1,6 +1,11 @@
 const express = require('express');
 const multer = require('multer');
-const sharp = require('sharp');
+let sharp = null;
+try {
+  sharp = require('sharp');
+} catch (_) {
+  sharp = null;
+}
 const path = require('path');
 const fs = require('fs');
 const { db } = require('../db/schema');
@@ -36,18 +41,28 @@ router.post('/upload-image', requirePermission('products:create'), upload.single
     if (!req.file) {
       return res.status(400).json({ error: 'No image file uploaded.' });
     }
-    const filename = `prod-${Date.now()}-${Math.round(Math.random() * 1e6)}.webp`;
-    const outPath = path.join(uploadDir, filename);
+    if (sharp) {
+      const filename = `prod-${Date.now()}-${Math.round(Math.random() * 1e6)}.webp`;
+      const outPath = path.join(uploadDir, filename);
+      const info = await sharp(req.file.buffer)
+        .resize(900, 900, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toFile(outPath);
 
-    const info = await sharp(req.file.buffer)
-      .resize(900, 900, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: 82 })
-      .toFile(outPath);
+      return res.json({
+        image_url: `/uploads/products/${filename}`,
+        file_size_bytes: info.size,
+        mime_type: 'image/webp',
+      });
+    }
 
+    const ext = req.file.mimetype.split('/')[1] || 'png';
+    const filename = `prod-${Date.now()}-${Math.round(Math.random() * 1e6)}.${ext}`;
+    fs.writeFileSync(path.join(uploadDir, filename), req.file.buffer);
     res.json({
       image_url: `/uploads/products/${filename}`,
-      file_size_bytes: info.size,
-      mime_type: 'image/webp',
+      file_size_bytes: req.file.size,
+      mime_type: req.file.mimetype,
     });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Image processing failed.' });

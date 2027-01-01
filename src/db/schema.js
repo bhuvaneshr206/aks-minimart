@@ -1,4 +1,4 @@
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 const fs = require('fs');
 
@@ -10,11 +10,59 @@ if (!fs.existsSync(dataDir)) {
 }
 
 const dbPath = path.join(dataDir, 'aks_minimart.db');
-const db = new Database(dbPath);
+const rawDb = new DatabaseSync(dbPath);
 
 // Enable foreign keys and WAL mode for concurrency
-db.pragma('foreign_keys = ON');
-db.pragma('journal_mode = WAL');
+rawDb.exec('PRAGMA foreign_keys = ON;');
+try {
+  rawDb.exec('PRAGMA journal_mode = WAL;');
+} catch (_) {}
+
+function normalizeParams(args) {
+  return args.map((v) => (v === undefined ? null : v));
+}
+
+const db = {
+  exec(sql) {
+    return rawDb.exec(sql);
+  },
+  pragma(pragmaStr) {
+    return rawDb.exec(`PRAGMA ${pragmaStr};`);
+  },
+  prepare(sql) {
+    const stmt = rawDb.prepare(sql);
+    return {
+      get(...args) {
+        return stmt.get(...normalizeParams(args));
+      },
+      all(...args) {
+        return stmt.all(...normalizeParams(args));
+      },
+      run(...args) {
+        const res = stmt.run(...normalizeParams(args));
+        return {
+          lastInsertRowid: Number(res.lastInsertRowid),
+          changes: Number(res.changes),
+        };
+      },
+    };
+  },
+  transaction(fn) {
+    return (...args) => {
+      rawDb.exec('BEGIN');
+      try {
+        const result = fn(...args);
+        rawDb.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          rawDb.exec('ROLLBACK');
+        } catch (_) {}
+        throw err;
+      }
+    };
+  },
+};
 
 function safeAddColumn(table, columnDef) {
   const colName = columnDef.trim().split(/\s+/)[0];
