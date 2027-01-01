@@ -88,13 +88,17 @@ function updateCartQty(productId, variantId, delta) {
 }
 
 async function loadServiceAreas() {
-  const res = await fetch('/api/public/service-areas');
-  const data = await res.json();
-  state.serviceAreas = data.service_areas || [];
-  const sel = document.getElementById('location-select');
-  sel.innerHTML = state.serviceAreas
-    .map((a) => `<option value="${a.name}" ${a.name === state.location ? 'selected' : ''}>${a.name}${a.status !== 'active' ? ' (Coming Soon)' : ''}</option>`)
-    .join('');
+  try {
+    const res = await fetch('/api/public/service-areas');
+    const data = await res.json();
+    state.serviceAreas = data.service_areas || [];
+    const sel = document.getElementById('location-select');
+    if (sel) {
+      sel.innerHTML = state.serviceAreas
+        .map((a) => `<option value="${a.name}" ${a.name === state.location ? 'selected' : ''}>${a.name}${a.status !== 'active' ? ' (Coming Soon)' : ''}</option>`)
+        .join('');
+    }
+  } catch (_) {}
 }
 
 async function loadCategories() {
@@ -145,11 +149,13 @@ async function loadCatalog() {
   state.products = data.products || [];
 
   const banner = document.getElementById('location-banner');
-  if (!data.location_serviceable) {
-    banner.style.display = 'block';
-    banner.textContent = `Delivery to ${state.location} is coming soon. Switch to Chennai Central, Anna Nagar, Adyar, or T. Nagar to order.`;
-  } else {
-    banner.style.display = 'none';
+  if (banner) {
+    if (!data.location_serviceable) {
+      banner.style.display = 'block';
+      banner.textContent = `Delivery to ${state.location} is coming soon.`;
+    } else {
+      banner.style.display = 'none';
+    }
   }
 
   // Sync cart prices with latest backend prices
@@ -341,11 +347,14 @@ document.getElementById('close-cart-btn').addEventListener('click', () => {
 document.getElementById('hero-shop-btn').addEventListener('click', () => {
   document.getElementById('catalog-section').scrollIntoView({ behavior: 'smooth' });
 });
-document.getElementById('location-select').addEventListener('change', (e) => {
-  state.location = e.target.value;
-  localStorage.setItem('aks_location', state.location);
-  loadCatalog();
-});
+const locSelect = document.getElementById('location-select');
+if (locSelect) {
+  locSelect.addEventListener('change', (e) => {
+    state.location = e.target.value;
+    localStorage.setItem('aks_location', state.location);
+    loadCatalog();
+  });
+}
 document.getElementById('sort-select').addEventListener('change', (e) => {
   state.sort = e.target.value;
   loadCatalog();
