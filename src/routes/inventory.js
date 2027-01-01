@@ -292,6 +292,36 @@ router.get('/categories', requirePermission('products:view'), (req, res) => {
   res.json({ categories, subcategories });
 });
 
+router.post('/categories', requirePermission('products:create'), (req, res) => {
+  const { name, description = '', image_url = '/images/cat-minimart.png', sort_order = 10 } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Category name is required.' });
+  }
+  const cleanName = String(name).trim();
+  const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') + '-' + Date.now().toString().slice(-4);
+  const existing = db.prepare('SELECT id FROM categories WHERE LOWER(name) = LOWER(?)').get(cleanName);
+  if (existing) {
+    return res.status(409).json({ error: `Category "${cleanName}" already exists.` });
+  }
+  const r = db.prepare(`
+    INSERT INTO categories (name, slug, description, image_url, sort_order)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(cleanName, slug, String(description || '').trim(), String(image_url || '/images/cat-minimart.png').trim(), Number(sort_order) || 10);
+
+  logAudit(req.admin, 'create_category', 'category', r.lastInsertRowid, null, { name: cleanName }, req);
+  broadcastEvent('catalog_refresh', { category_added: cleanName });
+  res.status(201).json({ id: r.lastInsertRowid, category: db.prepare('SELECT * FROM categories WHERE id = ?').get(r.lastInsertRowid) });
+});
+
+router.delete('/categories/:id', requirePermission('products:publish'), (req, res) => {
+  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
+  if (!cat) return res.status(404).json({ error: 'Category not found.' });
+  db.prepare('DELETE FROM categories WHERE id = ?').run(cat.id);
+  logAudit(req.admin, 'delete_category', 'category', cat.id, { name: cat.name }, null, req);
+  broadcastEvent('catalog_refresh', { category_deleted: cat.id });
+  res.json({ ok: true });
+});
+
 // Payment & QR Settings (Admin configures UPI ID, Bank Name, QR Image, and enabled payment methods)
 router.get('/payment-settings', requirePermission('dashboard:view'), (req, res) => {
   const settings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();

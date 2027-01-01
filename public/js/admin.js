@@ -1493,12 +1493,95 @@ async function renderImportedProductsTab() {
 // ---------------- 3. PRODUCTS CATALOG ----------------
 async function renderProductsSection() {
   const el = document.getElementById('admin-content');
-  const data = await api('/api/admin/products');
+  const [data, catData] = await Promise.all([
+    api('/api/admin/products'),
+    api('/api/admin/categories'),
+  ]);
+  adminState.categories = catData.categories || [];
+  adminState.subcategories = catData.subcategories || [];
+
   el.innerHTML = `
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:18px; margin-bottom:20px;">
+      <!-- Add Category Card -->
+      <div class="panel">
+        <h3 class="panel-title" style="margin-bottom:8px;">➕ Add New Category (e.g. Chicken Rice, Fast Food)</h3>
+        <form id="add-category-form" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="form-grid">
+            <div class="form-field"><label>Category Name *</label><input type="text" id="nc-name" required placeholder="e.g. Chicken Rice" /></div>
+            <div class="form-field"><label>Description</label><input type="text" id="nc-desc" placeholder="Hot chicken rice, biryani & sides" /></div>
+          </div>
+          <div class="form-field">
+            <label>Category Image (Optional upload or URL)</label>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="nc-img" value="/images/cat-chicken.png" placeholder="/images/cat-minimart.png" style="flex:1;" />
+              <input type="file" id="nc-img-file" accept="image/*" style="font-size:0.78rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img')">Upload</button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm" ${can('products:create') ? '' : 'disabled'}>+ Add Category</button>
+        </form>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;">
+          ${adminState.categories.map((c) => `
+            <span class="badge badge-green" style="padding:5px 10px;">
+              ${c.name}
+              ${can('products:publish') ? `<button type="button" onclick="deleteCategory(${c.id}, '${String(c.name).replace(/'/g, '')}')" style="margin-left:6px; color:#991b1b; font-weight:800;">✕</button>` : ''}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Quick Add Product Card (No Barcode Required) -->
+      <div class="panel">
+        <h3 class="panel-title" style="margin-bottom:8px;">➕ Quick Add Product (No Barcode Needed)</h3>
+        <form id="quick-add-product-form" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="form-grid">
+            <div class="form-field"><label>Product Name *</label><input type="text" id="qp-name" required placeholder="e.g. Chicken Fried Rice" /></div>
+            <div class="form-field"><label>Category *</label>
+              <select id="qp-cat" required>
+                ${adminState.categories.map((c) => `<option value="${c.id}">${c.name}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Purchase / Cost Price (₹)</label><input type="number" id="qp-cost" min="0" step="0.01" value="0" /></div>
+            <div class="form-field"><label>Selling Price (₹) *</label><input type="number" id="qp-price" min="1" step="0.01" required placeholder="120" /></div>
+            <div class="form-field"><label>MRP (₹)</label><input type="number" id="qp-mrp" min="0" step="0.01" placeholder="150" /></div>
+            <div class="form-field"><label>Initial Stock *</label><input type="number" id="qp-stock" min="0" value="50" required /></div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Weight / Qty</label><input type="number" id="qp-weight" step="0.01" value="1" /></div>
+            <div class="form-field"><label>Unit</label>
+              <select id="qp-unit">
+                <option value="Piece">Piece / Plate</option>
+                <option value="Packet">Packet</option>
+                <option value="Box">Box</option>
+                <option value="g">g</option>
+                <option value="kg">kg</option>
+                <option value="ml">ml</option>
+                <option value="L">L</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-field">
+            <label>Product Image (Upload or URL)</label>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="qp-img" placeholder="Upload image or leave blank" style="flex:1;" />
+              <input type="file" id="qp-img-file" accept="image/*" style="font-size:0.78rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('qp-img-file','qp-img')">Upload</button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary btn-sm" ${can('products:publish') ? '' : 'disabled'}>Save &amp; Publish to Website</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="saveQuickProductDraft()">Save as Draft</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div class="panel">
       <div class="panel-header">
         <h3 class="panel-title">All Products (${data.products.length})</h3>
-        <button class="btn btn-primary btn-sm" onclick="navigateTo('scanner')">+ Scan &amp; Add Product</button>
+        <button class="btn btn-primary btn-sm" onclick="navigateTo('scanner')">📷 Scan &amp; Add Product</button>
       </div>
       <div class="table-wrap">
         <table>
@@ -1527,7 +1610,84 @@ async function renderProductsSection() {
       </div>
     </div>
   `;
+
+  document.getElementById('add-category-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/categories', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('nc-name').value.trim(),
+          description: document.getElementById('nc-desc').value.trim(),
+          image_url: document.getElementById('nc-img').value.trim() || '/images/cat-minimart.png',
+        }),
+      });
+      showToast('Category added & synced to website!');
+      renderProductsSection();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('quick-add-product-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitQuickProduct('active');
+  });
 }
+
+window.uploadQuickImage = async (fileInputId, targetInputId) => {
+  const fileEl = document.getElementById(fileInputId);
+  if (!fileEl || !fileEl.files?.[0]) return showToast('Select an image file first.', 'warning');
+  const fd = new FormData();
+  fd.append('image', fileEl.files[0]);
+  try {
+    const res = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
+    document.getElementById(targetInputId).value = res.image_url;
+    showToast('Image uploaded!');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+window.saveQuickProductDraft = () => submitQuickProduct('draft');
+
+async function submitQuickProduct(status) {
+  const imgUrl = document.getElementById('qp-img').value.trim();
+  const unit = document.getElementById('qp-unit').value;
+  try {
+    await api('/api/admin/products', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: document.getElementById('qp-name').value.trim(),
+        category_id: Number(document.getElementById('qp-cat').value),
+        purchase_price: Number(document.getElementById('qp-cost').value || 0),
+        selling_price: Number(document.getElementById('qp-price').value),
+        mrp: document.getElementById('qp-mrp').value ? Number(document.getElementById('qp-mrp').value) : null,
+        initial_stock: Number(document.getElementById('qp-stock').value || 0),
+        weight: Number(document.getElementById('qp-weight').value || 1),
+        weight_unit: unit,
+        stock_unit: unit === 'g' || unit === 'kg' ? 'Kilogram' : unit === 'ml' || unit === 'L' ? 'Litre' : 'Piece',
+        images: imgUrl ? [{ image_url: imgUrl, source: 'upload', is_primary: true }] : [],
+        status,
+      }),
+    });
+    showToast(status === 'active' ? 'Product published to customer website!' : 'Product saved as Draft!');
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+window.deleteCategory = async (id, name) => {
+  if (!confirm(`Delete category "${name}"?`)) return;
+  try {
+    await api(`/api/admin/categories/${id}`, { method: 'DELETE' });
+    showToast(`Category "${name}" deleted.`);
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
 
 // ---------------- 4. INVENTORY ----------------
 async function renderInventorySection() {
