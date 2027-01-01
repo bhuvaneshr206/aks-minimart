@@ -112,6 +112,17 @@ public class MainActivity extends Activity {
 
         root.addView(webView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        TextView footerCredit = new TextView(this);
+        footerCredit.setText("AKS MiniMart  •  Developed by BHUVANESH RAJES");
+        footerCredit.setTextColor(Color.parseColor("#14532D"));
+        footerCredit.setBackgroundColor(Color.parseColor("#F0FDF4"));
+        footerCredit.setTextSize(12);
+        footerCredit.setGravity(Gravity.CENTER);
+        footerCredit.setPadding(16, 10, 16, 10);
+        root.addView(footerCredit, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
         setContentView(root);
 
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
