@@ -483,4 +483,79 @@ router.patch('/coupons/:id/toggle', requirePermission('orders:manage'), (req, re
   res.json({ ok: true, is_active: Boolean(next) });
 });
 
+// Delivery Zones Management (Polygon geofencing)
+router.get('/delivery-zones', requirePermission('dashboard:view'), (req, res) => {
+  const zones = db.prepare('SELECT * FROM delivery_zones ORDER BY id DESC').all().map((z) => {
+    let polygon = [];
+    try { polygon = JSON.parse(z.polygon_json || '[]'); } catch (_) {}
+    return { ...z, polygon };
+  });
+  res.json({ zones });
+});
+
+router.post('/delivery-zones', requirePermission('orders:manage'), (req, res) => {
+  const { name, status = 'active', delivery_fee = 30, min_free_delivery = 499, polygon, color = '#16a34a' } = req.body || {};
+  if (!name || !Array.isArray(polygon) || polygon.length < 3) {
+    return res.status(400).json({ error: 'Zone name and a polygon with at least 3 points are required.' });
+  }
+  const cleanPoly = polygon
+    .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) }))
+    .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  if (cleanPoly.length < 3) {
+    return res.status(400).json({ error: 'Polygon must contain at least 3 valid coordinates.' });
+  }
+  const validStatus = ['active', 'disabled', 'coming_soon'].includes(status) ? status : 'active';
+  const fee = Math.max(0, Number(delivery_fee) || 0);
+  const minFree = Math.max(0, Number(min_free_delivery) || 0);
+
+  const r = db.prepare(`
+    INSERT INTO delivery_zones (name, status, delivery_fee, min_free_delivery, polygon_json, color, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(String(name).trim(), validStatus, fee, minFree, JSON.stringify(cleanPoly), String(color || '#16a34a'), req.admin.id);
+
+  logAudit(req.admin, 'create_delivery_zone', 'delivery_zone', r.lastInsertRowid, null, { name, status: validStatus, delivery_fee: fee }, req);
+  res.status(201).json({ id: r.lastInsertRowid });
+});
+
+router.put('/delivery-zones/:id', requirePermission('orders:manage'), (req, res) => {
+  const existing = db.prepare('SELECT * FROM delivery_zones WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Delivery zone not found.' });
+
+  const { name, status, delivery_fee, min_free_delivery, polygon, color } = req.body || {};
+  const nextStatus = status && ['active', 'disabled', 'coming_soon'].includes(status) ? status : existing.status;
+  const nextFee = delivery_fee !== undefined ? Math.max(0, Number(delivery_fee) || 0) : existing.delivery_fee;
+  const nextMinFree = min_free_delivery !== undefined ? Math.max(0, Number(min_free_delivery) || 0) : existing.min_free_delivery;
+  let nextPolyJson = existing.polygon_json;
+  if (Array.isArray(polygon) && polygon.length >= 3) {
+    const cleanPoly = polygon
+      .map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) }))
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+    if (cleanPoly.length >= 3) nextPolyJson = JSON.stringify(cleanPoly);
+  }
+
+  db.prepare(`
+    UPDATE delivery_zones
+    SET name = ?, status = ?, delivery_fee = ?, min_free_delivery = ?, polygon_json = ?, color = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(
+    name ? String(name).trim() : existing.name,
+    nextStatus,
+    nextFee,
+    nextMinFree,
+    nextPolyJson,
+    color ? String(color) : existing.color,
+    existing.id
+  );
+  logAudit(req.admin, 'update_delivery_zone', 'delivery_zone', existing.id, { status: existing.status, delivery_fee: existing.delivery_fee }, req.body, req);
+  res.json({ ok: true });
+});
+
+router.delete('/delivery-zones/:id', requirePermission('orders:manage'), (req, res) => {
+  const existing = db.prepare('SELECT * FROM delivery_zones WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Delivery zone not found.' });
+  db.prepare('DELETE FROM delivery_zones WHERE id = ?').run(existing.id);
+  logAudit(req.admin, 'delete_delivery_zone', 'delivery_zone', existing.id, { name: existing.name }, null, req);
+  res.json({ ok: true });
+});
+
 module.exports = router;

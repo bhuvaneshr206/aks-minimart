@@ -820,3 +820,19 @@ input, select, textarea {
   padding: 1px 5px;
   border-radius: 999px;
 }
+
+.map-fullscreen-active {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 9999 !important;
+  background: var(--white) !important;
+  padding: 14px !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+
+.map-fullscreen-active #delivery-map {
+  flex: 1 !important;
+  height: auto !important;
+  min-height: 60vh !important;
+}

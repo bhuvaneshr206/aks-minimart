@@ -186,28 +186,49 @@
           </div>
         </div>
 
-        <!-- Interactive Map Pin Picker -->
-        <div>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
-            <label style="font-size:0.82rem; font-weight:600;">Pin Delivery Location 📍 (Tap Map or Turn On GPS) *</label>
-            <button type="button" class="btn btn-outline-green btn-sm" onclick="useCurrentGpsLocation()">📍 Location ON (Auto-Fill)</button>
+        <!-- Interactive Google Maps / GPS Pin Picker -->
+        <div id="checkout-map-wrapper">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
+            <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
+            </div>
           </div>
           <div style="display:flex; gap:8px; margin-bottom:8px;">
-            <input type="text" id="cust-pincode" placeholder="Enter Pin Code or Village / Town (e.g. Gopichettipalayam)" style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+            <input type="text" id="cust-pincode" placeholder="Search Village, Street, Landmark, or 6-digit Pin Code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
             <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
           </div>
-          <div id="delivery-map" style="height:200px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
-          <div id="map-pin-coords" style="font-size:0.76rem; color:var(--green-800); margin-top:4px; font-weight:600;">Tap on map, enter Pin Code, or click Location ON to auto-fill Village, Post &amp; Pin Code</div>
+          <div id="delivery-map" style="height:220px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; font-size:0.76rem;">
+            <span id="map-pin-coords" style="color:var(--green-800); font-weight:600;">Tap map, search, or click "Use My Current Location"</span>
+            <span id="map-gps-accuracy" style="color:var(--slate-600); font-weight:600;"></span>
+          </div>
+          <div id="delivery-zone-status" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:0.82rem; font-weight:600;"></div>
         </div>
 
+        <div id="structured-address-preview" style="display:none; background:var(--slate-100); border:1px solid var(--slate-200); border-radius:8px; padding:8px 10px; font-size:0.78rem; color:var(--slate-700);"></div>
+
         <div>
-          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Village / Post / Area *</label>
-          <input type="text" id="cust-location" required placeholder="Auto-filled: Village / Post / Town" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Locality / Village / PIN *</label>
+          <input type="text" id="cust-location" required placeholder="Auto-filled: Locality, City, PIN" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
         </div>
         <div>
-          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Full Delivery Address (with Post, Village &amp; Pin Code) *</label>
-          <textarea id="cust-address" required rows="2" placeholder="Door no, street, village, post, district, pin code..." style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;"></textarea>
+          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Full Delivery Address *</label>
+          <textarea id="cust-address" required rows="2" placeholder="House no, street, locality, city, district, state, PIN..." style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;"></textarea>
         </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Landmark (Optional)</label>
+            <input type="text" id="cust-landmark" placeholder="Near temple, school, gate..." style="width:100%; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Delivery Instructions</label>
+            <input type="text" id="cust-instructions" placeholder="Call on arrival, leave at gate..." style="width:100%; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline-green btn-sm" id="confirm-location-btn" onclick="confirmDeliveryLocation()" style="width:100%;">✅ Confirm Delivery Location &amp; Save to Profile</button>
 
         <!-- Payment Method Selector -->
         <div>
@@ -276,6 +297,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="/lib/leaflet/leaflet.js"></script>
-  <script src="/js/store.js?v=4"></script>
+  <script src="/js/store.js?v=5"></script>
 </body>
 </html>

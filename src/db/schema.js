@@ -521,6 +521,32 @@ function initSchema() {
   safeAddColumn('orders', 'delivery_lat REAL');
   safeAddColumn('orders', 'delivery_lng REAL');
   safeAddColumn('orders', 'delivery_otp TEXT');
+  safeAddColumn('orders', 'delivery_accuracy_m REAL');
+  safeAddColumn('orders', 'delivery_landmark TEXT');
+  safeAddColumn('orders', 'delivery_instructions TEXT');
+  safeAddColumn('orders', 'delivery_zone_id INTEGER');
+  safeAddColumn('orders', 'delivery_zone_name TEXT');
+  safeAddColumn('customer_addresses', 'lat REAL');
+  safeAddColumn('customer_addresses', 'lng REAL');
+  safeAddColumn('customer_addresses', 'accuracy_m REAL');
+  safeAddColumn('customer_addresses', 'landmark TEXT');
+  safeAddColumn('customer_addresses', 'delivery_instructions TEXT');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS delivery_zones (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'disabled', 'coming_soon')),
+      delivery_fee REAL NOT NULL DEFAULT 30 CHECK(delivery_fee >= 0),
+      min_free_delivery REAL DEFAULT 499,
+      polygon_json TEXT NOT NULL,
+      color TEXT DEFAULT '#16a34a',
+      created_by INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (created_by) REFERENCES admin_users(id) ON DELETE SET NULL
+    );
+  `);
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS payment_settings (

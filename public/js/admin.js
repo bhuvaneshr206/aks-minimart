@@ -346,6 +346,7 @@ function navigateTo(section) {
   else if (section === 'inventory') renderInventorySection();
   else if (section === 'suppliers') renderSuppliersSection();
   else if (section === 'orders') renderOrdersSection();
+  else if (section === 'zones') renderDeliveryZonesSection();
   else if (section === 'customers') renderCustomersSection();
   else if (section === 'support') renderSupportSection();
   else if (section === 'coupons') renderCouponsSection();
@@ -1675,24 +1676,72 @@ async function renderSuppliersSection() {
 }
 
 // ---------------- 6. ORDERS ----------------
+let adminMapEngine = null;
+let adminGoogleMapsPromise = null;
+async function ensureAdminMapEngine() {
+  if (adminMapEngine) return adminMapEngine;
+  try {
+    const cfg = await fetch('/api/public/maps-config').then((r) => r.json());
+    if (cfg && cfg.google_maps_api_key) {
+      if (!window.google || !window.google.maps) {
+        if (!adminGoogleMapsPromise) {
+          adminGoogleMapsPromise = new Promise((resolve, reject) => {
+            const s = document.createElement('script');
+            s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(cfg.google_maps_api_key)}&libraries=drawing,places`;
+            s.async = true;
+            s.onload = () => resolve();
+            s.onerror = () => reject(new Error('Google Maps failed to load'));
+            document.head.appendChild(s);
+          });
+        }
+        await adminGoogleMapsPromise;
+      }
+      if (window.google && window.google.maps) {
+        adminMapEngine = 'google';
+        return adminMapEngine;
+      }
+    }
+  } catch (_) {}
+  adminMapEngine = 'leaflet';
+  return adminMapEngine;
+}
+
 async function renderOrdersSection() {
   const el = document.getElementById('admin-content');
   const data = await api('/api/admin/orders');
   el.innerHTML = `
     <div class="panel">
-      <h3 class="panel-title" style="margin-bottom:12px;">Orders Management (${data.orders.length})</h3>
+      <div class="panel-header">
+        <h3 class="panel-title">Orders Management (${data.orders.length})</h3>
+        <button class="btn btn-outline-green btn-sm" onclick="navigateTo('zones')">🗺️ Manage Delivery Zones &amp; Order Pins</button>
+      </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Order #</th><th>Customer</th><th>Location</th><th>Items</th><th>Total</th><th>Payment &amp; Bank Status</th><th>Order Status</th><th>Update</th></tr></thead>
+          <thead><tr><th>Order #</th><th>Customer</th><th>Location &amp; Pin</th><th>Items</th><th>Total</th><th>Payment &amp; Bank Status</th><th>Order Status</th><th>Update</th></tr></thead>
           <tbody>
-            ${data.orders.map((o) => `
+            ${data.orders.map((o) => {
+              const safeAddr = String(o.delivery_address || '').replace(/'/g, '');
+              const hasPin = o.delivery_lat && o.delivery_lng;
+              return `
               <tr>
-                <td><strong>${o.order_number}</strong></td>
+                <td>
+                  ${hasPin
+                    ? `<button type="button" style="font-weight:800; color:var(--green-800); text-decoration:underline;" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${safeAddr}')">${o.order_number} 📍</button>`
+                    : `<strong>${o.order_number}</strong>`}
+                  ${o.delivery_zone_name ? `<div style="font-size:0.72rem; color:var(--green-700); font-weight:600;">Zone: ${o.delivery_zone_name}</div>` : ''}
+                </td>
                 <td>${o.customer_name}<div style="font-size:0.75rem; color:var(--slate-500);">${o.customer_phone}</div></td>
                 <td>
                   <div>${o.delivery_location}</div>
                   <div style="font-size:0.74rem; color:var(--slate-500);">${o.delivery_address}</div>
-                  ${o.delivery_lat && o.delivery_lng ? `<button type="button" class="btn btn-outline-green btn-sm" style="margin-top:4px;" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${String(o.delivery_address || '').replace(/'/g, '')}')">📍 View on Map</button>` : ''}
+                  ${o.delivery_landmark ? `<div style="font-size:0.72rem; color:var(--slate-600);">Landmark: ${o.delivery_landmark}</div>` : ''}
+                  ${o.delivery_instructions ? `<div style="font-size:0.72rem; color:var(--slate-600);">Note: ${o.delivery_instructions}</div>` : ''}
+                  ${hasPin ? `
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                      <button type="button" class="btn btn-outline-green btn-sm" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${safeAddr}')">📍 View Pin</button>
+                      <a href="https://www.google.com/maps?q=${o.delivery_lat},${o.delivery_lng}" target="_blank" class="btn btn-secondary btn-sm">🗺️ Google Maps ↗</a>
+                    </div>
+                  ` : ''}
                 </td>
                 <td>${o.items.map((it) => `${it.product_name} × ${it.quantity}`).join(', ')}</td>
                 <td><strong>${fmtINR(o.total_amount)}</strong></td>
@@ -1712,8 +1761,8 @@ async function renderOrdersSection() {
                     </select>
                   ` : '-'}
                 </td>
-              </tr>
-            `).join('')}
+              </tr>`;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -1722,13 +1771,25 @@ async function renderOrdersSection() {
 }
 
 let adminOrderMap = null;
-window.viewOrderMap = (orderNum, lat, lng, address) => {
+window.viewOrderMap = async (orderNum, lat, lng, address) => {
   document.getElementById('order-map-title').textContent = `Delivery Map – ${orderNum}`;
   document.getElementById('order-map-info').textContent = `${address} (${lat}, ${lng})`;
-  document.getElementById('order-map-ext').innerHTML = `<a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" class="btn btn-outline-green btn-sm">Open in Google Maps ↗</a>`;
+  document.getElementById('order-map-ext').innerHTML = `
+    <a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank" class="btn btn-primary btn-sm">🚗 Navigate in Google Maps ↗</a>
+    <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" class="btn btn-outline-green btn-sm">Open Pin ↗</a>
+  `;
   document.getElementById('order-map-overlay').classList.add('open');
 
-  if (window.L) {
+  const eng = await ensureAdminMapEngine();
+  const mapEl = document.getElementById('admin-order-map');
+  if (!mapEl) return;
+
+  if (eng === 'google') {
+    setTimeout(() => {
+      const gMap = new google.maps.Map(mapEl, { center: { lat, lng }, zoom: 17 });
+      new google.maps.Marker({ position: { lat, lng }, map: gMap, title: orderNum });
+    }, 100);
+  } else if (window.L) {
     setTimeout(() => {
       if (adminOrderMap) {
         adminOrderMap.remove();
@@ -1738,6 +1799,190 @@ window.viewOrderMap = (orderNum, lat, lng, address) => {
       L.marker([lat, lng]).addTo(adminOrderMap).bindPopup(`<strong>${orderNum}</strong><br/>${address}`).openPopup();
     }, 150);
   }
+};
+
+// ---------------- 6A-2. DELIVERY ZONES & ORDER PINS MAP ----------------
+let adminZonesMap = null;
+let drawnPolygonPoints = [];
+let drawnPolygonLayer = null;
+
+async function renderDeliveryZonesSection() {
+  const el = document.getElementById('admin-content');
+  const [zoneData, orderData] = await Promise.all([
+    api('/api/admin/delivery-zones'),
+    api('/api/admin/orders'),
+  ]);
+  const zones = zoneData.zones || [];
+  const ordersWithPins = (orderData.orders || []).filter((o) => o.delivery_lat && o.delivery_lng);
+  drawnPolygonPoints = [];
+  drawnPolygonLayer = null;
+
+  el.innerHTML = `
+    <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:18px; align-items:start;">
+      <div class="panel">
+        <div class="panel-header">
+          <h3 class="panel-title">Draw Delivery Zones &amp; View Order Pins</h3>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="clearDrawnZone()">Clear Drawing</button>
+          </div>
+        </div>
+        <p style="font-size:0.8rem; color:var(--slate-600); margin-bottom:10px;">
+          Click points on the map (or use the Google Maps polygon tool) to outline a delivery zone, then fill the form on the right and click <strong>Save Delivery Zone</strong>. Customer order pins (📍) are shown live.
+        </p>
+        <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300);"></div>
+        <div id="drawn-points-info" style="font-size:0.78rem; color:var(--green-800); font-weight:600; margin-top:6px;">0 polygon points selected</div>
+      </div>
+
+      <div class="panel">
+        <h3 class="panel-title" style="margin-bottom:12px;">Create Delivery Zone</h3>
+        <form id="create-zone-form" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="form-field"><label>Zone / Area Name *</label><input type="text" id="dz-name" required placeholder="e.g. Gobichettipalayam Town" /></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Status</label>
+              <select id="dz-status">
+                <option value="active">Active (Delivery Available)</option>
+                <option value="coming_soon">Coming Soon (Show Unavailable)</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </div>
+            <div class="form-field"><label>Zone Color</label><input type="color" id="dz-color" value="#16a34a" style="height:38px;" /></div>
+          </div>
+          <div class="form-grid">
+            <div class="form-field"><label>Delivery Charge (₹)</label><input type="number" id="dz-fee" value="30" min="0" step="1" /></div>
+            <div class="form-field"><label>Free Delivery Above (₹)</label><input type="number" id="dz-min-free" value="499" min="0" step="1" /></div>
+          </div>
+          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Delivery Zone</button>
+        </form>
+
+        <h4 style="font-size:0.95rem; font-weight:700; margin:18px 0 8px;">Configured Zones (${zones.length})</h4>
+        <div style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;">
+          ${zones.length === 0 ? '<p style="font-size:0.84rem; color:var(--slate-500);">No custom polygon zones drawn yet. Currently all areas are open.</p>' : zones.map((z) => `
+            <div style="border:1px solid var(--slate-200); border-radius:8px; padding:10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div>
+                <strong>${z.name}</strong>
+                <span class="badge badge-${z.status === 'active' ? 'green' : z.status === 'coming_soon' ? 'amber' : 'slate'}">${z.status.replace('_', ' ')}</span>
+                <div style="font-size:0.76rem; color:var(--slate-500);">Fee: ₹${z.delivery_fee} • Free ≥ ₹${z.min_free_delivery} • ${z.polygon.length} pts</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select onchange="updateDeliveryZoneStatus(${z.id}, this.value)" style="padding:4px 6px; border-radius:6px; font-size:0.78rem;">
+                  <option value="active" ${z.status === 'active' ? 'selected' : ''}>Active</option>
+                  <option value="coming_soon" ${z.status === 'coming_soon' ? 'selected' : ''}>Coming Soon</option>
+                  <option value="disabled" ${z.status === 'disabled' ? 'selected' : ''}>Disabled</option>
+                </select>
+                <button type="button" class="btn btn-danger btn-sm" onclick="deleteDeliveryZone(${z.id})">✕</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('create-zone-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (drawnPolygonPoints.length < 3) {
+      return showToast('Please draw a polygon with at least 3 points on the map first.', 'warning');
+    }
+    try {
+      await api('/api/admin/delivery-zones', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: document.getElementById('dz-name').value.trim(),
+          status: document.getElementById('dz-status').value,
+          color: document.getElementById('dz-color').value,
+          delivery_fee: Number(document.getElementById('dz-fee').value || 0),
+          min_free_delivery: Number(document.getElementById('dz-min-free').value || 0),
+          polygon: drawnPolygonPoints,
+        }),
+      });
+      showToast('Delivery zone saved!');
+      renderDeliveryZonesSection();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  const eng = await ensureAdminMapEngine();
+  const mapEl = document.getElementById('admin-zones-map');
+  if (!mapEl) return;
+
+  if (eng === 'google') {
+    const gMap = new google.maps.Map(mapEl, { center: { lat: 11.4547, lng: 77.4422 }, zoom: 13 });
+    zones.forEach((z) => {
+      if (z.polygon.length < 3) return;
+      const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');
+      new google.maps.Polygon({ paths: z.polygon, strokeColor: col, fillColor: col, fillOpacity: 0.18, map: gMap });
+    });
+    ordersWithPins.forEach((o) => {
+      const m = new google.maps.Marker({ position: { lat: Number(o.delivery_lat), lng: Number(o.delivery_lng) }, map: gMap, title: `${o.order_number} - ${o.customer_name}` });
+      m.addListener('click', () => viewOrderMap(o.order_number, o.delivery_lat, o.delivery_lng, o.delivery_address));
+    });
+    if (google.maps.drawing) {
+      const dm = new google.maps.drawing.DrawingManager({
+        drawingMode: google.maps.drawing.OverlayType.POLYGON,
+        drawingControl: true,
+        drawingControlOptions: { position: google.maps.ControlPosition.TOP_CENTER, drawingModes: [google.maps.drawing.OverlayType.POLYGON] },
+      });
+      dm.setMap(gMap);
+      google.maps.event.addListener(dm, 'polygoncomplete', (poly) => {
+        if (drawnPolygonLayer) drawnPolygonLayer.setMap(null);
+        drawnPolygonLayer = poly;
+        drawnPolygonPoints = poly.getPath().getArray().map((ll) => ({ lat: ll.lat(), lng: ll.lng() }));
+        document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points ready to save`;
+      });
+    }
+    gMap.addListener('click', (e) => {
+      drawnPolygonPoints.push({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+      if (drawnPolygonLayer) drawnPolygonLayer.setMap(null);
+      drawnPolygonLayer = new google.maps.Polygon({ paths: drawnPolygonPoints, strokeColor: '#16a34a', fillColor: '#16a34a', fillOpacity: 0.2, map: gMap });
+      document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points selected`;
+    });
+    adminZonesMap = gMap;
+  } else if (window.L) {
+    if (adminZonesMap && adminZonesMap.remove) adminZonesMap.remove();
+    const lMap = L.map('admin-zones-map').setView([11.4547, 77.4422], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(lMap);
+    zones.forEach((z) => {
+      if (z.polygon.length < 3) return;
+      const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');
+      L.polygon(z.polygon.map((p) => [p.lat, p.lng]), { color: col, fillOpacity: 0.18 }).bindPopup(`<strong>${z.name}</strong> (${z.status})`).addTo(lMap);
+    });
+    ordersWithPins.forEach((o) => {
+      L.marker([o.delivery_lat, o.delivery_lng]).bindPopup(`<strong>${o.order_number}</strong><br/>${o.customer_name}<br/>${o.delivery_address}`).addTo(lMap);
+    });
+    lMap.on('click', (e) => {
+      drawnPolygonPoints.push({ lat: e.latlng.lat, lng: e.latlng.lng() });
+      if (drawnPolygonLayer) lMap.removeLayer(drawnPolygonLayer);
+      drawnPolygonLayer = L.polygon(drawnPolygonPoints.map((p) => [p.lat, p.lng]), { color: '#16a34a', fillOpacity: 0.22 }).addTo(lMap);
+      document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points selected`;
+    });
+    adminZonesMap = lMap;
+    setTimeout(() => lMap.invalidateSize(), 200);
+  }
+}
+
+window.clearDrawnZone = () => {
+  drawnPolygonPoints = [];
+  if (drawnPolygonLayer) {
+    if (drawnPolygonLayer.setMap) drawnPolygonLayer.setMap(null);
+    else if (adminZonesMap && adminZonesMap.removeLayer) adminZonesMap.removeLayer(drawnPolygonLayer);
+    drawnPolygonLayer = null;
+  }
+  const info = document.getElementById('drawn-points-info');
+  if (info) info.textContent = '0 polygon points selected';
+};
+
+window.updateDeliveryZoneStatus = async (id, status) => {
+  await api(`/api/admin/delivery-zones/${id}`, { method: 'PUT', body: JSON.stringify({ status }) });
+  showToast('Zone status updated.');
+  renderDeliveryZonesSection();
+};
+
+window.deleteDeliveryZone = async (id) => {
+  if (!confirm('Delete this delivery zone?')) return;
+  await api(`/api/admin/delivery-zones/${id}`, { method: 'DELETE' });
+  showToast('Delivery zone deleted.');
+  renderDeliveryZonesSection();
 };
 
 window.verifyBankPayment = async (orderId) => {

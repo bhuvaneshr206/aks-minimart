@@ -65,7 +65,20 @@ router.patch('/profile', (req, res) => {
 
 // Addresses CRUD
 router.post('/addresses', (req, res) => {
-  const { label = 'Home', recipient_name, phone, delivery_location, address_line, pincode, is_default = false } = req.body || {};
+  const {
+    label = 'Home',
+    recipient_name,
+    phone,
+    delivery_location,
+    address_line,
+    pincode,
+    lat = null,
+    lng = null,
+    accuracy_m = null,
+    landmark = null,
+    delivery_instructions = null,
+    is_default = false,
+  } = req.body || {};
   if (!recipient_name || !phone || !delivery_location || !address_line) {
     return res.status(400).json({ error: 'Recipient name, phone, area, and address are required.' });
   }
@@ -73,9 +86,23 @@ router.post('/addresses', (req, res) => {
     db.prepare('UPDATE customer_addresses SET is_default = 0 WHERE customer_id = ?').run(req.customer.id);
   }
   const r = db.prepare(`
-    INSERT INTO customer_addresses (customer_id, label, recipient_name, phone, delivery_location, address_line, pincode, is_default)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(req.customer.id, label, recipient_name.trim(), phone.trim(), delivery_location, address_line.trim(), pincode || null, is_default ? 1 : 0);
+    INSERT INTO customer_addresses (customer_id, label, recipient_name, phone, delivery_location, address_line, pincode, lat, lng, accuracy_m, landmark, delivery_instructions, is_default)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    req.customer.id,
+    label,
+    recipient_name.trim(),
+    phone.trim(),
+    delivery_location,
+    address_line.trim(),
+    pincode || null,
+    lat !== null && Number.isFinite(Number(lat)) ? Number(lat) : null,
+    lng !== null && Number.isFinite(Number(lng)) ? Number(lng) : null,
+    accuracy_m !== null && Number.isFinite(Number(accuracy_m)) ? Number(accuracy_m) : null,
+    landmark ? String(landmark).trim() : null,
+    delivery_instructions ? String(delivery_instructions).trim() : null,
+    is_default ? 1 : 0
+  );
   res.status(201).json({ id: r.lastInsertRowid });
 });
 

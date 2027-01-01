@@ -3,8 +3,104 @@ const QRCode = require('qrcode');
 const { db } = require('../db/schema');
 const { authenticateCustomer } = require('../middleware/auth');
 const { broadcastEvent } = require('../services/events');
+const { isValidCoordinate, getAllDeliveryZones, evaluateDeliveryLocation } = require('../services/deliveryZones');
 
 const router = express.Router();
+
+// Public Google Maps browser key (if configured in environment)
+router.get('/maps-config', (req, res) => {
+  res.json({
+    google_maps_api_key: process.env.GOOGLE_MAPS_API_KEY || '',
+  });
+});
+
+// Public active & coming-soon delivery zones
+router.get('/delivery-zones', (req, res) => {
+  const zones = getAllDeliveryZones()
+    .filter((z) => z.status !== 'disabled')
+    .map((z) => ({
+      id: z.id,
+      name: z.name,
+      status: z.status,
+      delivery_fee: z.delivery_fee,
+      min_free_delivery: z.min_free_delivery,
+      color: z.color,
+      polygon: z.polygon,
+    }));
+  res.json({ zones });
+});
+
+// Check if coordinates fall inside an active delivery zone
+router.post('/delivery-zones/check', (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  if (!isValidCoordinate(lat, lng)) {
+    return res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+  }
+  const result = evaluateDeliveryLocation(lat, lng);
+  res.json(result);
+});
+
+// Reverse geocode coordinates (Google Geocoding API when configured, else OpenStreetMap Nominatim)
+router.get('/geocode/reverse', async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!isValidCoordinate(lat, lng)) {
+    return res.status(400).json({ error: 'Valid lat and lng query parameters are required.' });
+  }
+
+  const serverKey = process.env.GOOGLE_MAPS_SERVER_KEY || process.env.GOOGLE_MAPS_API_KEY;
+  if (serverKey) {
+    try {
+      const gUrl = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${encodeURIComponent(serverKey)}`;
+      const gRes = await fetch(gUrl);
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        if (gData.status === 'OK' && Array.isArray(gData.results) && gData.results.length > 0) {
+          const best = gData.results[0];
+          const comp = best.address_components || [];
+          const pick = (...types) => {
+            const found = comp.find((c) => types.some((t) => c.types.includes(t)));
+            return found ? found.long_name : '';
+          };
+          return res.json({
+            source: 'google',
+            formatted_address: best.formatted_address || '',
+            house_number: pick('street_number', 'premise'),
+            street: pick('route', 'sublocality_level_2'),
+            locality: pick('sublocality_level_1', 'sublocality', 'neighborhood'),
+            city: pick('locality', 'administrative_area_level_3'),
+            district: pick('administrative_area_level_2'),
+            state: pick('administrative_area_level_1'),
+            pincode: pick('postal_code'),
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  try {
+    const nUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`;
+    const nRes = await fetch(nUrl, { headers: { 'User-Agent': 'AKSMiniMart/1.0' } });
+    if (nRes.ok) {
+      const geo = await nRes.json();
+      const addr = geo.address || {};
+      return res.json({
+        source: 'nominatim',
+        formatted_address: geo.display_name || '',
+        house_number: addr.house_number || '',
+        street: addr.road || '',
+        locality: addr.village || addr.hamlet || addr.suburb || addr.neighbourhood || addr.locality || '',
+        city: addr.town || addr.city || addr.municipality || '',
+        district: addr.state_district || addr.county || '',
+        state: addr.state || '',
+        pincode: addr.postcode || '',
+      });
+    }
+  } catch (_) {}
+
+  res.status(502).json({ error: 'Unable to reverse geocode coordinates right now.' });
+});
 
 // Public brand & customer care settings configured by Admin
 router.get('/brand-settings', (req, res) => {
@@ -200,6 +296,9 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     delivery_address,
     delivery_lat = null,
     delivery_lng = null,
+    delivery_accuracy_m = null,
+    delivery_landmark = null,
+    delivery_instructions = null,
     items,
     payment_method = 'Cash on Delivery',
     payment_ref = null,
@@ -207,6 +306,16 @@ router.post('/orders', authenticateCustomer, (req, res) => {
 
   if (!customer_name || !customer_phone || !delivery_address) {
     return res.status(400).json({ error: 'Customer name, phone, and delivery address are required.' });
+  }
+
+  const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
+  const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
+  if (parsedLat !== null && !isValidCoordinate(parsedLat, parsedLng)) {
+    return res.status(400).json({ error: 'Invalid delivery GPS coordinates.' });
+  }
+  const zoneEval = evaluateDeliveryLocation(parsedLat, parsedLng);
+  if (!zoneEval.serviceable) {
+    return res.status(400).json({ error: zoneEval.message });
   }
   const allowedPayments = ['Google Pay QR', 'PhonePe QR', 'Cash on Delivery', 'Other UPI'];
   const finalPaymentMethod = allowedPayments.includes(payment_method) ? payment_method : 'Cash on Delivery';
@@ -287,14 +396,22 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       });
     }
 
-    const deliveryFee = subtotal >= 499 ? 0 : 30;
+    const zoneMinFree = zoneEval.zone ? zoneEval.zone.min_free_delivery : 499;
+    const zoneBaseFee = zoneEval.zone ? zoneEval.zone.delivery_fee : 30;
+    const deliveryFee = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
     const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
     const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
     const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
 
     const orderRes = db.prepare(`
-      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+      INSERT INTO orders (
+        order_number, customer_id, customer_name, customer_phone,
+        delivery_location, delivery_address, delivery_lat, delivery_lng,
+        delivery_accuracy_m, delivery_landmark, delivery_instructions,
+        delivery_zone_id, delivery_zone_name,
+        subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
     `).run(
       orderNumber,
       req.customer.id,
@@ -302,8 +419,13 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       customer_phone.trim(),
       String(delivery_location || 'Map Pin').trim(),
       delivery_address.trim(),
-      delivery_lat !== null ? Number(delivery_lat) : null,
-      delivery_lng !== null ? Number(delivery_lng) : null,
+      parsedLat,
+      parsedLng,
+      delivery_accuracy_m !== null && Number.isFinite(Number(delivery_accuracy_m)) ? Number(delivery_accuracy_m) : null,
+      delivery_landmark ? String(delivery_landmark).trim() : null,
+      delivery_instructions ? String(delivery_instructions).trim() : null,
+      zoneEval.zone ? zoneEval.zone.id : null,
+      zoneEval.zone ? zoneEval.zone.name : null,
       subtotal,
       deliveryFee,
       totalAmount,
