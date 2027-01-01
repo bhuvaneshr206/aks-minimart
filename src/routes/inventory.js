@@ -308,12 +308,23 @@ router.put('/payment-settings', requirePermission('orders:manage'), (req, res) =
     enable_phonepe_qr = true,
     enable_cod = true,
     enable_other_upi = true,
+    accepting_orders = true,
+    enable_cod_fee = true,
+    cod_fee = 20,
+    enable_packing_fee = true,
+    packing_fee = 10,
+    enable_delivery_fee = true,
+    delivery_fee = 30,
+    free_delivery_above = 499,
   } = req.body || {};
 
   db.prepare(`
     UPDATE payment_settings
     SET merchant_name = ?, upi_id = ?, bank_name = ?, qr_image_url = ?,
         enable_gpay_qr = ?, enable_phonepe_qr = ?, enable_cod = ?, enable_other_upi = ?,
+        accepting_orders = ?, enable_cod_fee = ?, cod_fee = ?,
+        enable_packing_fee = ?, packing_fee = ?, enable_delivery_fee = ?,
+        delivery_fee = ?, free_delivery_above = ?,
         updated_by = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = 1
   `).run(
@@ -325,10 +336,18 @@ router.put('/payment-settings', requirePermission('orders:manage'), (req, res) =
     enable_phonepe_qr ? 1 : 0,
     enable_cod ? 1 : 0,
     enable_other_upi ? 1 : 0,
+    accepting_orders ? 1 : 0,
+    enable_cod_fee ? 1 : 0,
+    Math.max(0, Number(cod_fee) || 0),
+    enable_packing_fee ? 1 : 0,
+    Math.max(0, Number(packing_fee) || 0),
+    enable_delivery_fee ? 1 : 0,
+    Math.max(0, Number(delivery_fee) || 0),
+    Math.max(0, Number(free_delivery_above) || 0),
     req.admin.id
   );
 
-  logAudit(req.admin, 'update_payment_settings', 'payment_settings', 1, null, { upi_id, bank_name, enable_gpay_qr, enable_phonepe_qr }, req);
+  logAudit(req.admin, 'update_payment_settings', 'payment_settings', 1, null, { accepting_orders, cod_fee, packing_fee, delivery_fee }, req);
   broadcastEvent('catalog_refresh', { payment_settings_updated: true });
   res.json({ ok: true, settings: db.prepare('SELECT * FROM payment_settings WHERE id = 1').get() });
 });

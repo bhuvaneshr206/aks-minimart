@@ -173,9 +173,9 @@ function finalizeVerifiedUpiPayment({ intent, gatewayPayment, verifiedVia }) {
         delivery_location, delivery_address, delivery_lat, delivery_lng,
         delivery_accuracy_m, delivery_landmark, delivery_instructions,
         delivery_zone_id, delivery_zone_name,
-        subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
+        subtotal, packing_fee, cod_fee, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, 'placed')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, 'placed')
     `).run(
       orderNumber,
       freshIntent.customer_id,
@@ -191,6 +191,8 @@ function finalizeVerifiedUpiPayment({ intent, gatewayPayment, verifiedVia }) {
       deliv.delivery_zone_id ?? null,
       deliv.delivery_zone_name || null,
       deliv.subtotal,
+      Number(deliv.packing_fee || 0),
+      0,
       deliv.delivery_fee,
       freshIntent.amount,
       methodLabel,

@@ -564,6 +564,20 @@ function initSchema() {
     );
     INSERT OR IGNORE INTO payment_settings (id, merchant_name, upi_id, bank_name, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi)
     VALUES (1, 'AKS MiniMart', 'aksminimart@okaxis', 'AKS Business Bank', 1, 1, 1, 1);
+  `);
+
+  safeAddColumn('payment_settings', 'accepting_orders INTEGER NOT NULL DEFAULT 1');
+  safeAddColumn('payment_settings', 'enable_cod_fee INTEGER NOT NULL DEFAULT 1');
+  safeAddColumn('payment_settings', 'cod_fee REAL NOT NULL DEFAULT 20');
+  safeAddColumn('payment_settings', 'enable_packing_fee INTEGER NOT NULL DEFAULT 1');
+  safeAddColumn('payment_settings', 'packing_fee REAL NOT NULL DEFAULT 10');
+  safeAddColumn('payment_settings', 'enable_delivery_fee INTEGER NOT NULL DEFAULT 1');
+  safeAddColumn('payment_settings', 'delivery_fee REAL NOT NULL DEFAULT 30');
+  safeAddColumn('payment_settings', 'free_delivery_above REAL NOT NULL DEFAULT 499');
+  safeAddColumn('orders', 'packing_fee REAL NOT NULL DEFAULT 0');
+  safeAddColumn('orders', 'cod_fee REAL NOT NULL DEFAULT 0');
+
+  db.exec(`
 
     CREATE TABLE IF NOT EXISTS brand_settings (
       id INTEGER PRIMARY KEY CHECK(id = 1),

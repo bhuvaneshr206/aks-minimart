@@ -171,7 +171,12 @@
         <p style="font-size:0.88rem; color:var(--slate-600); margin-bottom:16px;">
           Please sign in with <strong>Continue with Google</strong> or your <strong>Gmail &amp; Password</strong> before placing your order. Your cart items are saved!
         </p>
-        <a href="/account?redirect=checkout" class="btn btn-primary" style="width:100%;">Sign In / Continue with Google to Order →</a>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          <button type="button" class="btn btn-primary" onclick="continueWithGoogleFromCheckout()" style="width:100%;">
+            Continue with Google to Order →
+          </button>
+          <a href="/account?redirect=checkout" class="btn btn-outline-green" style="width:100%;">Sign In with Gmail &amp; Password →</a>
+        </div>
       </div>
 
       <form id="checkout-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -293,6 +298,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="/lib/leaflet/leaflet.js"></script>
-  <script src="/js/store.js?v=6"></script>
+  <script src="/js/store.js?v=7"></script>
 </body>
 </html>

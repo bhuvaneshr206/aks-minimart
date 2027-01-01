@@ -2070,13 +2070,38 @@ async function renderPaymentsSection() {
           </div>
 
           <div style="background:var(--green-50); padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.86rem;">
+            <label style="display:flex; align-items:center; gap:8px; font-weight:700; color:var(--green-900); grid-column:1/-1;">
+              <input type="checkbox" id="ps-accepting" ${s.accepting_orders !== 0 ? 'checked' : ''} /> 🟢 Store Accepting Orders (Turn OFF to pause all customer orders)
+            </label>
             <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-gpay" ${s.enable_gpay_qr ? 'checked' : ''} /> Enable Google Pay (UPI Gateway)</label>
             <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-phonepe" ${s.enable_phonepe_qr ? 'checked' : ''} /> Enable PhonePe (UPI Gateway)</label>
             <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-other" ${s.enable_other_upi ? 'checked' : ''} /> Enable Paytm / Other UPI</label>
             <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-cod" ${s.enable_cod ? 'checked' : ''} /> Enable Cash on Delivery</label>
           </div>
 
-          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Payment Settings</button>
+          <div style="border:1px solid var(--slate-200); padding:12px; border-radius:8px; display:flex; flex-direction:column; gap:10px;">
+            <strong style="font-size:0.88rem; color:var(--slate-800);">Order Charges (Turn ON/OFF &amp; Set Amounts in ₹)</strong>
+            <div class="form-grid">
+              <div class="form-field">
+                <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="ps-cod-fee-on" ${s.enable_cod_fee !== 0 ? 'checked' : ''} /> COD Extra Fee (₹)</label>
+                <input type="number" id="ps-cod-fee" min="0" step="1" value="${s.cod_fee ?? 20}" />
+              </div>
+              <div class="form-field">
+                <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="ps-pack-fee-on" ${s.enable_packing_fee !== 0 ? 'checked' : ''} /> Packing Charge (₹)</label>
+                <input type="number" id="ps-pack-fee" min="0" step="1" value="${s.packing_fee ?? 10}" />
+              </div>
+              <div class="form-field">
+                <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="ps-deliv-fee-on" ${s.enable_delivery_fee !== 0 ? 'checked' : ''} /> Delivery Charge (₹)</label>
+                <input type="number" id="ps-deliv-fee" min="0" step="1" value="${s.delivery_fee ?? 30}" />
+              </div>
+              <div class="form-field">
+                <label>Free Delivery Above (₹)</label>
+                <input type="number" id="ps-free-above" min="0" step="1" value="${s.free_delivery_above ?? 499}" />
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Payment &amp; Charge Settings</button>
         </form>
       </div>
 
@@ -2139,13 +2164,21 @@ async function renderPaymentsSection() {
           bank_name: document.getElementById('ps-bank').value,
           upi_id: document.getElementById('ps-upi').value,
           qr_image_url: document.getElementById('ps-qr-url').value,
+          accepting_orders: document.getElementById('ps-accepting').checked,
           enable_gpay_qr: document.getElementById('ps-gpay').checked,
           enable_phonepe_qr: document.getElementById('ps-phonepe').checked,
           enable_cod: document.getElementById('ps-cod').checked,
           enable_other_upi: document.getElementById('ps-other').checked,
+          enable_cod_fee: document.getElementById('ps-cod-fee-on').checked,
+          cod_fee: Number(document.getElementById('ps-cod-fee').value || 0),
+          enable_packing_fee: document.getElementById('ps-pack-fee-on').checked,
+          packing_fee: Number(document.getElementById('ps-pack-fee').value || 0),
+          enable_delivery_fee: document.getElementById('ps-deliv-fee-on').checked,
+          delivery_fee: Number(document.getElementById('ps-deliv-fee').value || 0),
+          free_delivery_above: Number(document.getElementById('ps-free-above').value || 0),
         }),
       });
-      showToast('Payment settings saved & synced!');
+      showToast('Payment & charge settings saved & synced!');
       renderPaymentsSection();
     } catch (err) {
       showToast(err.message, 'error');

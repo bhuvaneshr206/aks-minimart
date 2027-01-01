@@ -128,9 +128,34 @@ router.get('/brand-settings', (req, res) => {
   });
 });
 
+function computeOrderCharges({ subtotal, zoneEval, paymentMethod, paySettings }) {
+  const ps = paySettings || {};
+  const packingFee = ps.enable_packing_fee !== 0 ? Math.max(0, Number(ps.packing_fee ?? 10)) : 0;
+  const codFee = paymentMethod === 'Cash on Delivery' && ps.enable_cod_fee !== 0 ? Math.max(0, Number(ps.cod_fee ?? 20)) : 0;
+  let deliveryFee = 0;
+  if (ps.enable_delivery_fee !== 0) {
+    if (zoneEval && zoneEval.zone) {
+      const minFree = Number(zoneEval.zone.min_free_delivery ?? 499);
+      deliveryFee = minFree > 0 && subtotal >= minFree ? 0 : Number(zoneEval.zone.delivery_fee ?? 30);
+    } else {
+      const minFree = Number(ps.free_delivery_above ?? 499);
+      const baseFee = Number(ps.delivery_fee ?? 30);
+      deliveryFee = minFree > 0 && subtotal >= minFree ? 0 : baseFee;
+    }
+  }
+  const totalAmount = Math.round((subtotal + packingFee + codFee + deliveryFee) * 100) / 100;
+  return { packingFee, codFee, deliveryFee, totalAmount };
+}
+
 // Public payment settings configured by Admin
 router.get('/payment-settings', (req, res) => {
-  const s = db.prepare('SELECT merchant_name, upi_id, bank_name, qr_image_url, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi FROM payment_settings WHERE id = 1').get();
+  const s = db.prepare(`
+    SELECT merchant_name, upi_id, bank_name, qr_image_url,
+           enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi,
+           accepting_orders, enable_cod_fee, cod_fee,
+           enable_packing_fee, packing_fee, enable_delivery_fee, delivery_fee, free_delivery_above
+    FROM payment_settings WHERE id = 1
+  `).get();
   res.json({
     payment_settings: s || {
       merchant_name: 'AKS MiniMart',
@@ -141,6 +166,14 @@ router.get('/payment-settings', (req, res) => {
       enable_phonepe_qr: 0,
       enable_cod: 1,
       enable_other_upi: 0,
+      accepting_orders: 1,
+      enable_cod_fee: 1,
+      cod_fee: 20,
+      enable_packing_fee: 1,
+      packing_fee: 10,
+      enable_delivery_fee: 1,
+      delivery_fee: 30,
+      free_delivery_above: 499,
     },
     gateway_configured: isGatewayConfigured(),
   });
@@ -148,6 +181,11 @@ router.get('/payment-settings', (req, res) => {
 
 // 1. Create a server-verified UPI Gateway Order (computes exact total on backend, never trusts frontend amount)
 router.post('/payments/upi/create-order', authenticateCustomer, async (req, res) => {
+  const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
+  if (paySettings && paySettings.accepting_orders === 0) {
+    return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
+  }
+
   const {
     customer_name,
     customer_phone,
@@ -211,10 +249,12 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
     return res.status(400).json({ error: err.message });
   }
 
-  const zoneMinFree = zoneEval.zone ? zoneEval.zone.min_free_delivery : 499;
-  const zoneBaseFee = zoneEval.zone ? zoneEval.zone.delivery_fee : 30;
-  const deliveryFee = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
-  const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
+  const { packingFee, deliveryFee, totalAmount } = computeOrderCharges({
+    subtotal,
+    zoneEval,
+    paymentMethod: 'UPI Gateway',
+    paySettings,
+  });
   const amountPaise = Math.round(totalAmount * 100);
   const paymentRef = 'AKS-PAY-' + Date.now() + '-' + Math.floor(1000 + Math.random() * 9000);
 
@@ -238,6 +278,7 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
       delivery_zone_id: zoneEval.zone ? zoneEval.zone.id : null,
       delivery_zone_name: zoneEval.zone ? zoneEval.zone.name : null,
       subtotal,
+      packing_fee: packingFee,
       delivery_fee: deliveryFee,
     };
 
@@ -530,6 +571,9 @@ router.post('/orders', authenticateCustomer, (req, res) => {
   const finalPaymentMethod = 'Cash on Delivery';
 
   const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
+  if (paySettings && paySettings.accepting_orders === 0) {
+    return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
+  }
   if (paySettings && !paySettings.enable_cod) {
     return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
   }
@@ -594,10 +638,12 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       });
     }
 
-    const zoneMinFree = zoneEval.zone ? zoneEval.zone.min_free_delivery : 499;
-    const zoneBaseFee = zoneEval.zone ? zoneEval.zone.delivery_fee : 30;
-    const deliveryFee = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
-    const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
+    const { packingFee, codFee, deliveryFee, totalAmount } = computeOrderCharges({
+      subtotal,
+      zoneEval,
+      paymentMethod: finalPaymentMethod,
+      paySettings,
+    });
     const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
     const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
 
@@ -607,9 +653,9 @@ router.post('/orders', authenticateCustomer, (req, res) => {
         delivery_location, delivery_address, delivery_lat, delivery_lng,
         delivery_accuracy_m, delivery_landmark, delivery_instructions,
         delivery_zone_id, delivery_zone_name,
-        subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
+        subtotal, packing_fee, cod_fee, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
     `).run(
       orderNumber,
       req.customer.id,
@@ -625,6 +671,8 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       zoneEval.zone ? zoneEval.zone.id : null,
       zoneEval.zone ? zoneEval.zone.name : null,
       subtotal,
+      packingFee,
+      codFee,
       deliveryFee,
       totalAmount,
       finalPaymentMethod,
@@ -677,6 +725,8 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       order_number: orderNumber,
       delivery_otp: deliveryOtp,
       subtotal,
+      packing_fee: packingFee,
+      cod_fee: codFee,
       delivery_fee: deliveryFee,
       total_amount: totalAmount,
       status: 'placed',

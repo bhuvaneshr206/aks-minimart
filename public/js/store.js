@@ -428,17 +428,52 @@ async function ensureMapEngine() {
   return mapEngine;
 }
 
-function updateCheckoutSummaryWithZone(zoneEval) {
+let storePaymentSettings = {
+  accepting_orders: 1,
+  enable_cod_fee: 1,
+  cod_fee: 20,
+  enable_packing_fee: 1,
+  packing_fee: 10,
+  enable_delivery_fee: 1,
+  delivery_fee: 30,
+  free_delivery_above: 499,
+};
+
+function computeClientCharges(zoneEval) {
   const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
-  const minFree = zoneEval && zoneEval.zone ? Number(zoneEval.zone.min_free_delivery || 499) : 499;
-  const baseFee = zoneEval && zoneEval.zone ? Number(zoneEval.zone.delivery_fee || 0) : 30;
-  const delivery = minFree > 0 && subtotal >= minFree ? 0 : baseFee;
+  const ps = storePaymentSettings || {};
+  const method = document.getElementById('payment-method')?.value || '';
+  const packingFee = ps.enable_packing_fee !== 0 ? Math.max(0, Number(ps.packing_fee ?? 10)) : 0;
+  const codFee = method === 'Cash on Delivery' && ps.enable_cod_fee !== 0 ? Math.max(0, Number(ps.cod_fee ?? 20)) : 0;
+  let delivery = 0;
+  if (ps.enable_delivery_fee !== 0) {
+    if (zoneEval && zoneEval.zone) {
+      const minFree = Number(zoneEval.zone.min_free_delivery ?? 499);
+      delivery = minFree > 0 && subtotal >= minFree ? 0 : Number(zoneEval.zone.delivery_fee ?? 30);
+    } else {
+      const minFree = Number(ps.free_delivery_above ?? 499);
+      const baseFee = Number(ps.delivery_fee ?? 30);
+      delivery = minFree > 0 && subtotal >= minFree ? 0 : baseFee;
+    }
+  }
+  const total = Math.round((subtotal + packingFee + codFee + delivery) * 100) / 100;
+  return { subtotal, packingFee, codFee, delivery, total };
+}
+
+function updateCheckoutSummaryWithZone(zoneEval) {
+  const { subtotal, packingFee, codFee, delivery, total } = computeClientCharges(zoneEval);
   const sumEl = document.getElementById('checkout-summary');
   if (sumEl) {
+    const pausedBanner = storePaymentSettings.accepting_orders === 0
+      ? `<div style="background:#fef2f2; color:#991b1b; border:1px solid #ef4444; padding:8px; border-radius:6px; margin-bottom:8px; font-weight:700;">⏸️ Ordering is currently paused by the store admin.</div>`
+      : '';
     sumEl.innerHTML = `
+      ${pausedBanner}
       <div style="display:flex; justify-content:space-between;"><span>Items (${state.cart.reduce((s, c) => s + c.quantity, 0)})</span><strong>${fmtINR(subtotal)}</strong></div>
+      ${packingFee > 0 ? `<div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Packing Charge</span><strong>${fmtINR(packingFee)}</strong></div>` : ''}
+      ${codFee > 0 ? `<div style="display:flex; justify-content:space-between; margin-top:4px; color:var(--amber-600);"><span>Cash on Delivery Fee</span><strong>${fmtINR(codFee)}</strong></div>` : ''}
       <div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Delivery Charge ${zoneEval && zoneEval.zone ? '(' + zoneEval.zone.name + ')' : ''}</span><strong>${delivery === 0 ? 'FREE' : fmtINR(delivery)}</strong></div>
-      <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(subtotal + delivery)}</strong></div>
+      <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(total)}</strong></div>
     `;
   }
 }
@@ -825,17 +860,20 @@ function ensureRazorpayLoaded() {
   return razorpayScriptPromise;
 }
 
+window.continueWithGoogleFromCheckout = () => {
+  localStorage.setItem('aks_redirect_checkout', '1');
+  window.location.href = '/api/customer/auth/google/start';
+};
+
 window.handlePaymentMethodChange = async () => {
   const sel = document.getElementById('payment-method');
   const method = sel ? sel.value : '';
   const qrBox = document.getElementById('upi-qr-box');
   const placeBtn = document.getElementById('place-order-btn');
+  const { total } = computeClientCharges(state.zoneInfo);
+  updateCheckoutSummaryWithZone(state.zoneInfo);
+
   if (method === 'UPI Gateway') {
-    const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
-    const zoneMinFree = state.zoneInfo && state.zoneInfo.zone ? Number(state.zoneInfo.zone.min_free_delivery || 499) : 499;
-    const zoneBaseFee = state.zoneInfo && state.zoneInfo.zone ? Number(state.zoneInfo.zone.delivery_fee || 0) : 30;
-    const delivery = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
-    const total = subtotal + delivery;
     if (qrBox) {
       qrBox.style.display = 'block';
       document.getElementById('upi-qr-title').textContent = `Pay Exact Amount ${fmtINR(total)} via UPI`;
@@ -846,7 +884,11 @@ window.handlePaymentMethodChange = async () => {
     if (placeBtn) placeBtn.textContent = `Pay ${fmtINR(total)} via UPI →`;
   } else {
     if (qrBox) qrBox.style.display = 'none';
-    if (placeBtn) placeBtn.textContent = 'Place Order (Cash on Delivery)';
+    if (placeBtn) placeBtn.textContent = `Place Order (${fmtINR(total)} COD)`;
+  }
+  if (placeBtn && storePaymentSettings.accepting_orders === 0) {
+    placeBtn.disabled = true;
+    placeBtn.textContent = 'Ordering Paused by Admin';
   }
 };
 
@@ -857,6 +899,7 @@ async function loadCheckoutPaymentOptions() {
     const res = await fetch('/api/public/payment-settings');
     const data = await res.json();
     const ps = data.payment_settings || {};
+    storePaymentSettings = ps;
     gatewayConfigured = Boolean(data.gateway_configured);
     const opts = [];
     if (ps.enable_gpay_qr || ps.enable_phonepe_qr || ps.enable_other_upi) {
@@ -864,7 +907,7 @@ async function loadCheckoutPaymentOptions() {
     }
     if (ps.enable_cod) opts.push('<option value="Cash on Delivery">Cash on Delivery (COD)</option>');
     sel.innerHTML = opts.length ? opts.join('') : '<option value="">No payment method enabled by Admin</option>';
-    document.getElementById('place-order-btn').disabled = opts.length === 0;
+    document.getElementById('place-order-btn').disabled = opts.length === 0 || ps.accepting_orders === 0;
   } catch (_) {}
 }
 
@@ -905,15 +948,8 @@ async function openCheckoutModal() {
     document.getElementById('cust-phone').value = loggedInCustomer.mobile;
   }
 
-  const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
-  const delivery = subtotal < 499 ? 30 : 0;
-  document.getElementById('checkout-summary').innerHTML = `
-    <div style="display:flex; justify-content:space-between;"><span>Items (${state.cart.reduce((s, c) => s + c.quantity, 0)})</span><strong>${fmtINR(subtotal)}</strong></div>
-    <div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Delivery Charge</span><strong>${delivery === 0 ? 'FREE (Orders ₹499+)' : fmtINR(delivery)}</strong></div>
-    <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(subtotal + delivery)}</strong></div>
-  `;
-
   await loadCheckoutPaymentOptions();
+  updateCheckoutSummaryWithZone(state.zoneInfo);
   initDeliveryMap();
   handlePaymentMethodChange();
 }
