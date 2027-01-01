@@ -206,7 +206,8 @@ function renderProducts() {
 
     return `
       <article class="product-card" data-product-id="${p.id}">
-        ${discPct > 0 ? `<span class="discount-tag">${discPct}% OFF</span>` : ''}
+        ${discPct > 0 ? `<span class="deal-pill">${discPct}% OFF</span>` : `<span class="deal-pill" style="background:var(--green-800);">Fresh Pick</span>`}
+        <button type="button" class="wishlist-btn" title="Save Product" onclick="toggleWishlist(${p.id}, this)">🤍</button>
         <div>
           <div class="product-img-wrap" onclick="openProductModal(${p.id})">
             <img src="${p.image_url || '/images/cat-minimart.png'}" alt="${p.name}" loading="lazy" onerror="this.src='/images/cat-minimart.png'" />
@@ -216,10 +217,10 @@ function renderProducts() {
           <div class="product-weight">${p.weight ? `${p.weight} ${p.weight_unit || ''}` : (p.stock_unit || '')}</div>
         </div>
         <div>
-          <div style="margin-bottom:8px;">${stockBadge}</div>
-          <div class="price-row">
-            <span class="price-current">${fmtINR(p.selling_price)}</span>
+          <div style="margin-bottom:6px;">${stockBadge}</div>
+          <div class="price-row" style="align-items:center;">
             ${hasMrpDiscount ? `<span class="price-mrp">${fmtINR(p.mrp)}</span>` : ''}
+            <span class="price-pill">${fmtINR(p.selling_price)}</span>
           </div>
           ${qty > 0 ? `
             <div class="qty-stepper">
@@ -228,7 +229,7 @@ function renderProducts() {
               <button onclick="updateCartQty(${p.id}, null, 1)" aria-label="Increase quantity">+</button>
             </div>
           ` : `
-            <button class="btn btn-primary" style="width:100%;" ${(!p.available_for_location || p.available_stock <= 0) ? 'disabled' : ''} onclick="addToCartById(${p.id})">
+            <button class="btn btn-primary btn-sm" style="width:100%;" ${(!p.available_for_location || p.available_stock <= 0) ? 'disabled' : ''} onclick="addToCartById(${p.id})">
               ${p.available_stock <= 0 ? 'Out of Stock' : 'Add to Cart'}
             </button>
           `}
@@ -306,9 +307,30 @@ window.closeProductModal = () => {
   document.getElementById('product-modal-overlay').classList.remove('open');
 };
 
+window.toggleWishlist = async (productId, btn) => {
+  const token = localStorage.getItem('aks_customer_token');
+  if (!token) {
+    showToast('Sign in to save products to your wishlist.', 'warning');
+    return;
+  }
+  try {
+    const res = await fetch(`/api/customer/account/saved-products/${productId}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await res.json();
+    if (res.ok && btn) {
+      btn.textContent = data.saved ? '❤️' : '🤍';
+      showToast(data.saved ? 'Saved to your wishlist!' : 'Removed from wishlist.');
+    }
+  } catch (_) {}
+};
+
 function renderCart() {
   const totalCount = state.cart.reduce((s, c) => s + c.quantity, 0);
   document.getElementById('cart-count').textContent = totalCount;
+  const mobBadge = document.getElementById('mobile-cart-count');
+  if (mobBadge) mobBadge.textContent = totalCount;
 
   const list = document.getElementById('cart-items-list');
   if (state.cart.length === 0) {

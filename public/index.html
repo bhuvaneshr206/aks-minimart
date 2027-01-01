@@ -252,6 +252,26 @@
     </div>
   </footer>
 
+  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    <button type="button" class="mobile-nav-item active" onclick="window.scrollTo({top:0,behavior:'smooth'})">
+      <span style="font-size:1.2rem;">🏠</span>
+      <span>Home</span>
+    </button>
+    <button type="button" class="mobile-nav-item" onclick="document.getElementById('category-cards').scrollIntoView({behavior:'smooth'})">
+      <span style="font-size:1.2rem;">🎛️</span>
+      <span>Categories</span>
+    </button>
+    <a href="/account" class="mobile-nav-item" id="mobile-account-link">
+      <span style="font-size:1.2rem;">👤</span>
+      <span>Account</span>
+    </a>
+    <button type="button" class="mobile-nav-item" onclick="document.getElementById('cart-drawer-overlay').classList.add('open')">
+      <span style="font-size:1.2rem;">🛒</span>
+      <span>Cart</span>
+      <span class="mobile-cart-badge" id="mobile-cart-count">0</span>
+    </button>
+  </nav>
+
   <div class="toast-container" id="toast-container"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
