@@ -315,23 +315,52 @@
       onSuccess && onSuccess(pos);
     };
 
+    const tryFallbackGetCurrentPosition = (origErr) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (finished) return;
+          finished = true;
+          cleanup();
+          onSuccess && onSuccess(pos);
+        },
+        (fbErr) => {
+          if (finished) return;
+          finished = true;
+          cleanup();
+          const err = fbErr || origErr;
+          let msg = 'Unable to detect GPS location.';
+          if (err && err.code === 1) {
+            msg = 'Location permission denied. Allow Location in browser settings, then click Retry GPS.';
+          } else if (err && err.code === 2) {
+            msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry GPS or move the pin manually.';
+          } else if (err && err.code === 3) {
+            msg = 'GPS request timed out. Move near a window or outdoors and click Retry GPS, or search/tap the map.';
+          }
+          onError && onError({ code: err ? err.code : 0, message: msg });
+        },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 30000 }
+      );
+    };
+
     const fail = (err) => {
       if (finished) return;
-      finished = true;
-      cleanup();
       if (bestPos) {
+        finished = true;
+        cleanup();
         onSuccess && onSuccess(bestPos);
         return;
       }
-      let msg = 'Unable to detect GPS location.';
       if (err && err.code === 1) {
-        msg = 'Location permission denied. Allow Location in browser settings, then click Retry GPS.';
-      } else if (err && err.code === 2) {
-        msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry GPS or move the pin manually.';
-      } else if (err && err.code === 3) {
-        msg = 'GPS request timed out. Move near a window or outdoors and click Retry GPS, or search/tap the map.';
+        finished = true;
+        cleanup();
+        onError && onError({
+          code: 1,
+          message: 'Location permission denied. Allow Location in browser settings, then click Retry GPS.',
+        });
+        return;
       }
-      onError && onError({ code: err ? err.code : 0, message: msg });
+      cleanup();
+      tryFallbackGetCurrentPosition(err);
     };
 
     timerId = setTimeout(() => {
@@ -353,15 +382,12 @@
         }
       },
       (err) => {
-        // Permission denied should fail immediately
+        // Permission denied should fail immediately; transient unavailable/timeout waits for timer or fallback
         if (err && err.code === 1) {
           fail(err);
-        } else if (!bestPos) {
-          // Wait until timer expires or another reading arrives unless fatal
-          if (err && err.code === 2) fail(err);
         }
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
 
     return () => {
