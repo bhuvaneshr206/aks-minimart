@@ -28,7 +28,7 @@
         <div class="form-field">
           <label>Official AKS MiniMart Gmail Address *</label>
           <div style="display:flex; gap:8px;">
-            <input type="email" id="setup-email" required placeholder="aksminimart.admin@gmail.com" style="flex:1;" />
+            <input type="email" id="setup-email" required placeholder="Enter official business Gmail" style="flex:1;" />
             <button type="button" class="btn btn-outline-green btn-sm" id="setup-send-otp-btn" onclick="requestSetupOtp()">Send OTP</button>
           </div>
           <div id="setup-otp-info" style="font-size:0.78rem; color:var(--green-700); margin-top:4px; display:none;"></div>
@@ -42,11 +42,11 @@
         <div class="form-grid">
           <div class="form-field">
             <label>Owner Full Name *</label>
-            <input type="text" id="setup-fullname" required placeholder="e.g. Arun Kumar" />
+            <input type="text" id="setup-fullname" required placeholder="Enter owner full name" />
           </div>
           <div class="form-field">
             <label>Admin Username *</label>
-            <input type="text" id="setup-username" required placeholder="e.g. aks_superadmin" />
+            <input type="text" id="setup-username" required placeholder="Choose admin username" />
           </div>
         </div>
 
@@ -86,8 +86,8 @@
       <!-- Step 1: Credentials -->
       <form id="login-form" style="display:flex; flex-direction:column; gap:12px;">
         <div class="form-field">
-          <label>Admin Username or Verified Email</label>
-          <input type="text" id="login-username" required autocomplete="username" placeholder="Enter admin username or Gmail" />
+          <label>Admin Username</label>
+          <input type="text" id="login-username" required autocomplete="username" placeholder="Enter admin username" />
         </div>
         <div class="form-field">
           <label>Admin Password</label>
@@ -124,7 +124,7 @@
         <div class="form-field">
           <label>Verified Business Gmail</label>
           <div style="display:flex; gap:8px;">
-            <input type="email" id="rec-email" required placeholder="aksminimart.admin@gmail.com" style="flex:1;" />
+            <input type="email" id="rec-email" required placeholder="Enter verified business Gmail" style="flex:1;" />
             <button type="button" class="btn btn-outline-green btn-sm" onclick="requestAdminRecoveryOtp()">Send OTP</button>
           </div>
           <div id="rec-otp-info" style="font-size:0.78rem; color:var(--green-700); margin-top:4px; display:none;"></div>
