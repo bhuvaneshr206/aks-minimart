@@ -28,9 +28,27 @@ window.togglePw = (id, btn) => {
   if (btn) btn.textContent = isPw ? 'Hide' : 'Show';
 };
 
+let pendingAdmin2FA = null;
+
+window.switchLoginRole = (role) => {
+  const isCust = role === 'customer';
+  const cBtn = document.getElementById('role-tab-customer');
+  const aBtn = document.getElementById('role-tab-admin');
+  if (cBtn && aBtn) {
+    cBtn.style.background = isCust ? 'var(--white)' : 'transparent';
+    cBtn.style.color = isCust ? 'var(--green-800)' : 'var(--slate-600)';
+    cBtn.style.boxShadow = isCust ? 'var(--shadow-sm)' : 'none';
+    aBtn.style.background = !isCust ? 'var(--white)' : 'transparent';
+    aBtn.style.color = !isCust ? 'var(--green-800)' : 'var(--slate-600)';
+    aBtn.style.boxShadow = !isCust ? 'var(--shadow-sm)' : 'none';
+  }
+  showAuthPanel(isCust ? 'login' : 'admin-login');
+};
+
 window.showAuthPanel = (panel) => {
-  ['login', 'register', 'otp', 'forgot'].forEach((p) => {
-    document.getElementById(`panel-${p}`).style.display = p === panel ? 'block' : 'none';
+  ['login', 'admin-login', 'register', 'otp', 'forgot'].forEach((p) => {
+    const el = document.getElementById(`panel-${p}`);
+    if (el) el.style.display = p === panel ? 'block' : 'none';
   });
 };
 
@@ -417,15 +435,87 @@ window.confirmDeleteAccount = async () => {
   customerLogout();
 };
 
+// Unified Admin Login -> redirects directly to Admin Panel (/admin)
+const uaForm = document.getElementById('unified-admin-login-form');
+if (uaForm) {
+  uaForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('ua-error');
+    errEl.style.display = 'none';
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('ua-username').value.trim(),
+          password: document.getElementById('ua-password').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Admin login failed');
+
+      if (data.requires_2fa) {
+        pendingAdmin2FA = data.challenge_token;
+        uaForm.style.display = 'none';
+        document.getElementById('unified-admin-2fa-form').style.display = 'block';
+        document.getElementById('ua-2fa-msg').textContent = data.method === 'totp'
+          ? 'Enter the 6-digit code from your Authenticator App.'
+          : `Enter the 6-digit 2FA code sent to your verified Gmail.${data.dev_otp ? ` (Dev Code: ${data.dev_otp})` : ''}`;
+        return;
+      }
+
+      localStorage.setItem('aks_admin_token', data.token);
+      window.location.href = '/admin';
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    }
+  });
+}
+
+const ua2faForm = document.getElementById('unified-admin-2fa-form');
+if (ua2faForm) {
+  ua2faForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('ua-2fa-error');
+    errEl.style.display = 'none';
+    try {
+      const res = await fetch('/api/auth/login/verify-2fa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          challenge_token: pendingAdmin2FA,
+          code: document.getElementById('ua-2fa-code').value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '2FA verification failed');
+      localStorage.setItem('aks_admin_token', data.token);
+      window.location.href = '/admin';
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    }
+  });
+}
+
 (async function init() {
   try {
     const st = await fetch('/api/auth/setup-status').then((r) => r.json());
     custState.googleClientId = st.google_client_id;
+    if (st.needs_setup) {
+      const notice = document.getElementById('admin-setup-notice');
+      if (notice) notice.style.display = 'block';
+    }
   } catch (_) {}
 
   if (custState.token) {
     loadDashboard();
   } else {
     document.getElementById('customer-auth-view').style.display = 'flex';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('role') === 'admin') {
+      switchLoginRole('admin');
+    }
   }
 })();

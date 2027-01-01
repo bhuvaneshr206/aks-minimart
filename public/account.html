@@ -113,7 +113,7 @@
   <!-- AUTH VIEW (Login / Register / OTP / Forgot Password) -->
   <div id="customer-auth-view" class="auth-shell" style="display:none;">
     <div class="auth-card">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
         <a href="/" class="brand-logo">
           <div class="brand-mark">AKS</div>
           <span>AKS MiniMart</span>
@@ -121,10 +121,16 @@
         <a href="/" style="font-size:0.82rem; color:var(--green-700); font-weight:600;">← Back to Store</a>
       </div>
 
-      <!-- 1. LOGIN PANEL -->
+      <!-- Unified Role Switcher -->
+      <div id="auth-role-tabs" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; background:var(--slate-100); padding:4px; border-radius:10px; margin-bottom:18px;">
+        <button type="button" id="role-tab-customer" class="btn btn-sm" style="background:var(--white); color:var(--green-800); box-shadow:var(--shadow-sm);" onclick="switchLoginRole('customer')">🛒 Customer Login</button>
+        <button type="button" id="role-tab-admin" class="btn btn-sm" style="color:var(--slate-600);" onclick="switchLoginRole('admin')">🛡️ Admin Login</button>
+      </div>
+
+      <!-- 1. CUSTOMER LOGIN PANEL -->
       <div id="panel-login">
-        <h1 style="font-size:1.3rem; font-weight:800; margin-bottom:4px;">Welcome Back</h1>
-        <p style="font-size:0.84rem; color:var(--slate-500); margin-bottom:16px;">Sign in to your AKS MiniMart customer account</p>
+        <h1 style="font-size:1.3rem; font-weight:800; margin-bottom:4px;">Customer Sign In</h1>
+        <p style="font-size:0.84rem; color:var(--slate-500); margin-bottom:16px;">Sign in to your AKS MiniMart customer panel</p>
 
         <!-- Option 1: Continue with Google -->
         <div id="google-signin-container">
@@ -150,12 +156,55 @@
             </div>
           </div>
           <div id="cl-error" style="color:var(--red-600); font-size:0.82rem; margin-bottom:10px; display:none;"></div>
-          <button type="submit" class="btn btn-primary" style="width:100%;">Login</button>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Login to Customer Panel</button>
         </form>
 
         <div style="display:flex; justify-content:space-between; margin-top:14px; font-size:0.84rem;">
           <button type="button" style="color:var(--green-700); font-weight:600;" onclick="showAuthPanel('forgot')">Forgot Password?</button>
           <button type="button" style="color:var(--green-700); font-weight:700;" onclick="showAuthPanel('register')">Register New Account →</button>
+        </div>
+      </div>
+
+      <!-- 1B. ADMIN LOGIN PANEL (Username + Password -> Admin Panel) -->
+      <div id="panel-admin-login" style="display:none;">
+        <h1 style="font-size:1.3rem; font-weight:800; margin-bottom:4px;">Admin Sign In</h1>
+        <p style="font-size:0.84rem; color:var(--slate-500); margin-bottom:16px;">Enter your admin username &amp; password to open the Admin Panel</p>
+
+        <div id="admin-setup-notice" style="display:none; background:var(--green-50); border:1px solid var(--green-100); padding:12px; border-radius:8px; margin-bottom:14px; font-size:0.84rem;">
+          <strong>First-Time Setup Required:</strong> No Super Admin account exists yet.
+          <div style="margin-top:8px;">
+            <a href="/admin" class="btn btn-primary btn-sm">Complete Initial Super Admin Setup →</a>
+          </div>
+        </div>
+
+        <form id="unified-admin-login-form">
+          <div class="field-group">
+            <label>Admin Username</label>
+            <input type="text" id="ua-username" required autocomplete="username" placeholder="Enter admin username" />
+          </div>
+          <div class="field-group">
+            <label>Admin Password</label>
+            <div class="pw-wrap">
+              <input type="password" id="ua-password" required autocomplete="current-password" placeholder="Enter admin password" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="togglePw('ua-password', this)">Show</button>
+            </div>
+          </div>
+          <div id="ua-error" style="color:var(--red-600); font-size:0.82rem; margin-bottom:10px; display:none;"></div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Login to Admin Panel →</button>
+        </form>
+
+        <form id="unified-admin-2fa-form" style="display:none;">
+          <div id="ua-2fa-msg" style="background:var(--green-50); padding:10px; border-radius:8px; font-size:0.83rem; margin-bottom:10px;"></div>
+          <div class="field-group">
+            <label>2FA Verification Code</label>
+            <input type="text" id="ua-2fa-code" required maxlength="6" placeholder="6-digit code" />
+          </div>
+          <div id="ua-2fa-error" style="color:var(--red-600); font-size:0.82rem; margin-bottom:10px; display:none;"></div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">Verify &amp; Open Admin Panel</button>
+        </form>
+
+        <div style="margin-top:12px; font-size:0.82rem; text-align:right;">
+          <a href="/admin" style="color:var(--green-700); font-weight:600;">Forgot Admin Password / Setup? →</a>
         </div>
       </div>
 
