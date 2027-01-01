@@ -307,7 +307,8 @@ function navigateTo(section) {
     products: ['Products Catalog', 'Manage Draft, Active, Disabled, and Archived products'],
     inventory: ['Inventory & Low Stock Alerts', 'Stock levels, adjustments & movement audit trail'],
     suppliers: ['Suppliers & Stock Purchases', 'Record supplier invoices without auto-changing selling prices'],
-    orders: ['Orders Management', 'Track customer orders & manage fulfilment'],
+    orders: ['Orders Management', 'Track customer orders & verify bank-side payments'],
+    payments: ['Payment & QR Code Settings', 'Configure UPI ID, Bank Name, custom QR image, and payment methods'],
     staff: ['Staff & Role Management', 'Create staff accounts with granular roles, permissions, and 2FA'],
     audit: ['Admin Audit Logs', 'Complete security & change history across all roles'],
   };
@@ -321,6 +322,7 @@ function navigateTo(section) {
   else if (section === 'inventory') renderInventorySection();
   else if (section === 'suppliers') renderSuppliersSection();
   else if (section === 'orders') renderOrdersSection();
+  else if (section === 'payments') renderPaymentsSection();
   else if (section === 'staff') renderStaffSection();
   else if (section === 'audit') renderAuditSection();
 }
@@ -1606,15 +1608,23 @@ async function renderOrdersSection() {
       <h3 class="panel-title" style="margin-bottom:12px;">Orders Management (${data.orders.length})</h3>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Order #</th><th>Customer</th><th>Location</th><th>Items</th><th>Total</th><th>Status</th><th>Update</th></tr></thead>
+          <thead><tr><th>Order #</th><th>Customer</th><th>Location</th><th>Items</th><th>Total</th><th>Payment &amp; Bank Status</th><th>Order Status</th><th>Update</th></tr></thead>
           <tbody>
             ${data.orders.map((o) => `
               <tr>
                 <td><strong>${o.order_number}</strong></td>
                 <td>${o.customer_name}<div style="font-size:0.75rem; color:var(--slate-500);">${o.customer_phone}</div></td>
-                <td>${o.delivery_location}</td>
+                <td>${o.delivery_location}${o.delivery_lat ? `<div style="font-size:0.72rem; color:var(--slate-500);">${o.delivery_lat}, ${o.delivery_lng}</div>` : ''}</td>
                 <td>${o.items.map((it) => `${it.product_name} × ${it.quantity}`).join(', ')}</td>
                 <td><strong>${fmtINR(o.total_amount)}</strong></td>
+                <td>
+                  <div style="font-size:0.8rem; font-weight:600;">${o.payment_method || 'COD'}</div>
+                  ${o.payment_ref ? `<div style="font-size:0.74rem; color:var(--slate-500);">Ref: ${o.payment_ref}</div>` : ''}
+                  <span class="badge badge-${o.payment_status === 'bank_verified' ? 'green' : 'amber'}" style="margin-top:4px;">${(o.payment_status || 'pending').replace(/_/g, ' ')}</span>
+                  ${can('orders:manage') && o.payment_status !== 'bank_verified' ? `
+                    <div style="margin-top:4px;"><button class="btn btn-outline-green btn-sm" onclick="verifyBankPayment(${o.id})">✅ Confirm Bank Payment</button></div>
+                  ` : ''}
+                </td>
                 <td><span class="badge badge-${o.status === 'cancelled' ? 'red' : 'green'}">${o.status.replace(/_/g, ' ')}</span></td>
                 <td>
                   ${can('orders:manage') ? `
@@ -1632,11 +1642,102 @@ async function renderOrdersSection() {
   `;
 }
 
+window.verifyBankPayment = async (orderId) => {
+  try {
+    const res = await api(`/api/admin/orders/${orderId}/verify-payment`, { method: 'PATCH' });
+    showToast(`Bank payment verified (${res.bank_name})! Customer notified.`);
+    renderOrdersSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
 window.updateOrderStatus = async (orderId, status) => {
   try {
     await api(`/api/admin/orders/${orderId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
     showToast(`Order status updated to ${status}.`);
     renderOrdersSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+// ---------------- 6B. PAYMENT & QR SETTINGS ----------------
+async function renderPaymentsSection() {
+  const el = document.getElementById('admin-content');
+  const data = await api('/api/admin/payment-settings');
+  const s = data.settings || {};
+
+  el.innerHTML = `
+    <div class="panel" style="max-width:680px;">
+      <h3 class="panel-title" style="margin-bottom:8px;">Payment &amp; QR Code Settings</h3>
+      <p style="font-size:0.84rem; color:var(--slate-600); margin-bottom:16px;">
+        Configure your receiving UPI ID, Bank Name, or upload a custom QR image. Only enabled payment methods will be shown to customers at Checkout.
+      </p>
+      <form id="payment-settings-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="form-grid">
+          <div class="form-field"><label>Merchant / Store Name *</label><input type="text" id="ps-merchant" value="${s.merchant_name || 'AKS MiniMart'}" required /></div>
+          <div class="form-field"><label>Receiving Bank Name *</label><input type="text" id="ps-bank" value="${s.bank_name || ''}" placeholder="e.g. State Bank of India / HDFC Bank" /></div>
+        </div>
+        <div class="form-field">
+          <label>Merchant UPI ID (for dynamic GPay / PhonePe QR)</label>
+          <input type="text" id="ps-upi" value="${s.upi_id || ''}" placeholder="e.g. aksminimart@okaxis" />
+        </div>
+        <div class="form-field">
+          <label>Optional Custom QR Code Image (upload overrides auto-generated QR)</label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="ps-qr-url" value="${s.qr_image_url || ''}" placeholder="Leave blank to auto-generate QR from UPI ID" style="flex:1;" />
+            <input type="file" id="ps-qr-file" accept="image/*" style="font-size:0.8rem;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="uploadAdminQr()">Upload QR</button>
+          </div>
+          ${s.qr_image_url ? `<img src="${s.qr_image_url}" style="width:120px; height:120px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px;" />` : ''}
+        </div>
+
+        <div style="background:var(--green-50); padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.86rem;">
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-gpay" ${s.enable_gpay_qr ? 'checked' : ''} /> Enable Google Pay QR</label>
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-phonepe" ${s.enable_phonepe_qr ? 'checked' : ''} /> Enable PhonePe QR</label>
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-cod" ${s.enable_cod ? 'checked' : ''} /> Enable Cash on Delivery</label>
+          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-other" ${s.enable_other_upi ? 'checked' : ''} /> Enable Other UPI</label>
+        </div>
+
+        <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Payment QR Settings</button>
+      </form>
+    </div>
+  `;
+
+  document.getElementById('payment-settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/payment-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          merchant_name: document.getElementById('ps-merchant').value,
+          bank_name: document.getElementById('ps-bank').value,
+          upi_id: document.getElementById('ps-upi').value,
+          qr_image_url: document.getElementById('ps-qr-url').value,
+          enable_gpay_qr: document.getElementById('ps-gpay').checked,
+          enable_phonepe_qr: document.getElementById('ps-phonepe').checked,
+          enable_cod: document.getElementById('ps-cod').checked,
+          enable_other_upi: document.getElementById('ps-other').checked,
+        }),
+      });
+      showToast('Payment QR settings saved & synced to Customer Checkout!');
+      renderPaymentsSection();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+window.uploadAdminQr = async () => {
+  const fileInput = document.getElementById('ps-qr-file');
+  if (!fileInput.files?.[0]) return showToast('Select a QR image first.', 'warning');
+  const fd = new FormData();
+  fd.append('image', fileInput.files[0]);
+  try {
+    const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
+    document.getElementById('ps-qr-url').value = data.image_url;
+    showToast('QR image uploaded! Click Save Payment QR Settings.');
   } catch (err) {
     showToast(err.message, 'error');
   }

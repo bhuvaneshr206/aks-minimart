@@ -6,15 +6,50 @@ const { broadcastEvent } = require('../services/events');
 
 const router = express.Router();
 
-// Generate scannable UPI QR Code SVG/DataURL for Google Pay / PhonePe
+// Public payment settings configured by Admin
+router.get('/payment-settings', (req, res) => {
+  const s = db.prepare('SELECT merchant_name, upi_id, bank_name, qr_image_url, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi FROM payment_settings WHERE id = 1').get();
+  res.json({
+    payment_settings: s || {
+      merchant_name: 'AKS MiniMart',
+      upi_id: '',
+      bank_name: '',
+      qr_image_url: '',
+      enable_gpay_qr: 0,
+      enable_phonepe_qr: 0,
+      enable_cod: 1,
+      enable_other_upi: 0,
+    },
+  });
+});
+
+// Generate scannable UPI QR Code SVG/DataURL for Google Pay / PhonePe using Admin Payment Settings
 router.get('/upi-qr', async (req, res) => {
   const amount = Number(req.query.amount || 0).toFixed(2);
   const app = String(req.query.app || 'UPI');
-  const upiId = process.env.AKS_UPI_ID || 'aksminimart@okaxis';
-  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent('AKS MiniMart')}&am=${amount}&cu=INR&tn=${encodeURIComponent('AKS MiniMart ' + app + ' Order')}`;
+  const s = db.prepare('SELECT merchant_name, upi_id, bank_name, qr_image_url FROM payment_settings WHERE id = 1').get();
+  const upiId = (s && s.upi_id) || process.env.AKS_UPI_ID || '';
+  const merchantName = (s && s.merchant_name) || 'AKS MiniMart';
+
+  if (!upiId && !(s && s.qr_image_url)) {
+    return res.status(400).json({ error: 'Payment QR is not configured by Admin yet.' });
+  }
+
+  const upiUri = upiId
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(merchantName)}&am=${amount}&cu=INR&tn=${encodeURIComponent(merchantName + ' ' + app + ' Order')}`
+    : '';
   try {
-    const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 220, margin: 1, color: { dark: '#14532d', light: '#ffffff' } });
-    res.json({ qr_data_url: qrDataUrl, upi_id: upiId, upi_uri: upiUri, amount });
+    const qrDataUrl = (s && s.qr_image_url)
+      ? s.qr_image_url
+      : await QRCode.toDataURL(upiUri, { width: 220, margin: 1, color: { dark: '#14532d', light: '#ffffff' } });
+    res.json({
+      qr_data_url: qrDataUrl,
+      upi_id: upiId,
+      bank_name: (s && s.bank_name) || '',
+      merchant_name: merchantName,
+      upi_uri: upiUri,
+      amount,
+    });
   } catch (err) {
     res.status(500).json({ error: 'Could not generate UPI QR code.' });
   }
@@ -160,6 +195,24 @@ router.post('/orders', authenticateCustomer, (req, res) => {
   const allowedPayments = ['Google Pay QR', 'PhonePe QR', 'Cash on Delivery', 'Other UPI'];
   const finalPaymentMethod = allowedPayments.includes(payment_method) ? payment_method : 'Cash on Delivery';
 
+  const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
+  if (paySettings) {
+    if (finalPaymentMethod === 'Google Pay QR' && !paySettings.enable_gpay_qr) {
+      return res.status(400).json({ error: 'Google Pay QR is currently disabled by Admin.' });
+    }
+    if (finalPaymentMethod === 'PhonePe QR' && !paySettings.enable_phonepe_qr) {
+      return res.status(400).json({ error: 'PhonePe QR is currently disabled by Admin.' });
+    }
+    if (finalPaymentMethod === 'Cash on Delivery' && !paySettings.enable_cod) {
+      return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
+    }
+    if (finalPaymentMethod === 'Other UPI' && !paySettings.enable_other_upi) {
+      return res.status(400).json({ error: 'Other UPI is currently disabled by Admin.' });
+    }
+  }
+
+  const initialPaymentStatus = finalPaymentMethod === 'Cash on Delivery' ? 'cod_pending' : 'pending_bank_verification';
+
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Cart is empty.' });
   }
@@ -223,8 +276,8 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
 
     const orderRes = db.prepare(`
-      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_ref, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_status, payment_ref, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
     `).run(
       orderNumber,
       req.customer.id,
@@ -238,6 +291,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       deliveryFee,
       totalAmount,
       finalPaymentMethod,
+      initialPaymentStatus,
       payment_ref ? String(payment_ref).trim() : null
     );
 

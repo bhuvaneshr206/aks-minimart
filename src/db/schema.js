@@ -520,6 +520,24 @@ function initSchema() {
   safeAddColumn('orders', 'payment_ref TEXT');
   safeAddColumn('orders', 'delivery_lat REAL');
   safeAddColumn('orders', 'delivery_lng REAL');
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      merchant_name TEXT NOT NULL DEFAULT 'AKS MiniMart',
+      upi_id TEXT DEFAULT '',
+      bank_name TEXT DEFAULT '',
+      qr_image_url TEXT DEFAULT '',
+      enable_gpay_qr INTEGER NOT NULL DEFAULT 1,
+      enable_phonepe_qr INTEGER NOT NULL DEFAULT 1,
+      enable_cod INTEGER NOT NULL DEFAULT 1,
+      enable_other_upi INTEGER NOT NULL DEFAULT 1,
+      updated_by INTEGER,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT OR IGNORE INTO payment_settings (id, merchant_name, upi_id, bank_name, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi)
+    VALUES (1, 'AKS MiniMart', 'aksminimart@okaxis', 'AKS Business Bank', 1, 1, 1, 1);
+  `);
 }
 
 module.exports = { db, initSchema };

@@ -257,4 +257,70 @@ router.get('/categories', requirePermission('products:view'), (req, res) => {
   res.json({ categories, subcategories });
 });
 
+// Payment & QR Settings (Admin configures UPI ID, Bank Name, QR Image, and enabled payment methods)
+router.get('/payment-settings', requirePermission('dashboard:view'), (req, res) => {
+  const settings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
+  res.json({ settings });
+});
+
+router.put('/payment-settings', requirePermission('orders:manage'), (req, res) => {
+  const {
+    merchant_name = 'AKS MiniMart',
+    upi_id = '',
+    bank_name = '',
+    qr_image_url = '',
+    enable_gpay_qr = true,
+    enable_phonepe_qr = true,
+    enable_cod = true,
+    enable_other_upi = true,
+  } = req.body || {};
+
+  db.prepare(`
+    UPDATE payment_settings
+    SET merchant_name = ?, upi_id = ?, bank_name = ?, qr_image_url = ?,
+        enable_gpay_qr = ?, enable_phonepe_qr = ?, enable_cod = ?, enable_other_upi = ?,
+        updated_by = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = 1
+  `).run(
+    String(merchant_name || 'AKS MiniMart').trim(),
+    String(upi_id || '').trim(),
+    String(bank_name || '').trim(),
+    String(qr_image_url || '').trim(),
+    enable_gpay_qr ? 1 : 0,
+    enable_phonepe_qr ? 1 : 0,
+    enable_cod ? 1 : 0,
+    enable_other_upi ? 1 : 0,
+    req.admin.id
+  );
+
+  logAudit(req.admin, 'update_payment_settings', 'payment_settings', 1, null, { upi_id, bank_name, enable_gpay_qr, enable_phonepe_qr }, req);
+  broadcastEvent('catalog_refresh', { payment_settings_updated: true });
+  res.json({ ok: true, settings: db.prepare('SELECT * FROM payment_settings WHERE id = 1').get() });
+});
+
+// Verify Bank-Side Payment Received for an Order
+router.patch('/orders/:id/verify-payment', requirePermission('orders:manage'), (req, res) => {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  const settings = db.prepare('SELECT bank_name FROM payment_settings WHERE id = 1').get();
+  const bankLabel = (settings && settings.bank_name) || 'AKS Business Bank';
+
+  db.prepare("UPDATE orders SET payment_status = 'bank_verified', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(order.id);
+
+  if (order.customer_id) {
+    db.prepare(`
+      INSERT INTO customer_notifications (customer_id, title, message, type)
+      VALUES (?, ?, ?, 'success')
+    `).run(
+      order.customer_id,
+      `Bank Payment Verified – ${order.order_number}`,
+      `₹${order.total_amount} received by ${bankLabel} (${order.payment_method}${order.payment_ref ? ', Ref: ' + order.payment_ref : ''}). Your order is confirmed!`
+    );
+  }
+
+  logAudit(req.admin, 'verify_bank_payment', 'order', order.id, { payment_status: order.payment_status }, { payment_status: 'bank_verified' }, req);
+  res.json({ ok: true, payment_status: 'bank_verified', bank_name: bankLabel });
+});
+
 module.exports = router;

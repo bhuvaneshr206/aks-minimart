@@ -432,7 +432,8 @@ window.useCurrentGpsLocation = () => {
 };
 
 window.handlePaymentMethodChange = async () => {
-  const method = document.getElementById('payment-method').value;
+  const sel = document.getElementById('payment-method');
+  const method = sel ? sel.value : '';
   const qrBox = document.getElementById('upi-qr-box');
   if (method === 'Google Pay QR' || method === 'PhonePe QR') {
     const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
@@ -443,13 +444,34 @@ window.handlePaymentMethodChange = async () => {
     try {
       const res = await fetch(`/api/public/upi-qr?amount=${total}&app=${encodeURIComponent(method)}`);
       const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('upi-id-text').textContent = data.error || 'QR not configured by Admin.';
+        return;
+      }
       document.getElementById('upi-qr-img').src = data.qr_data_url;
-      document.getElementById('upi-id-text').textContent = `UPI ID: ${data.upi_id} • Amount: ${fmtINR(total)}`;
+      document.getElementById('upi-id-text').textContent = `UPI ID: ${data.upi_id || 'Custom QR'}${data.bank_name ? ' • Bank: ' + data.bank_name : ''} • Amount: ${fmtINR(total)}`;
     } catch (_) {}
   } else {
     qrBox.style.display = 'none';
   }
 };
+
+async function loadCheckoutPaymentOptions() {
+  const sel = document.getElementById('payment-method');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/public/payment-settings');
+    const data = await res.json();
+    const ps = data.payment_settings || {};
+    const opts = [];
+    if (ps.enable_gpay_qr) opts.push('<option value="Google Pay QR">Google Pay (Scan QR Code)</option>');
+    if (ps.enable_phonepe_qr) opts.push('<option value="PhonePe QR">PhonePe (Scan QR Code)</option>');
+    if (ps.enable_cod) opts.push('<option value="Cash on Delivery">Cash on Delivery (COD)</option>');
+    if (ps.enable_other_upi) opts.push('<option value="Other UPI">Other (UPI ID / Card on Delivery)</option>');
+    sel.innerHTML = opts.length ? opts.join('') : '<option value="">No payment method enabled by Admin</option>';
+    document.getElementById('place-order-btn').disabled = opts.length === 0;
+  } catch (_) {}
+}
 
 async function openCheckoutModal() {
   document.getElementById('cart-drawer-overlay').classList.remove('open');
@@ -496,6 +518,7 @@ async function openCheckoutModal() {
     <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(subtotal + delivery)}</strong></div>
   `;
 
+  await loadCheckoutPaymentOptions();
   initDeliveryMap();
   handlePaymentMethodChange();
 }
