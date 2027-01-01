@@ -2034,43 +2034,98 @@ window.toggleAdminTheme = () => {
 // ---------------- 6B. PAYMENT & QR SETTINGS ----------------
 async function renderPaymentsSection() {
   const el = document.getElementById('admin-content');
-  const data = await api('/api/admin/payment-settings');
+  const [data, txData] = await Promise.all([
+    api('/api/admin/payment-settings'),
+    api('/api/admin/payment-transactions').catch(() => ({ transactions: [], pending_or_failed_intents: [] })),
+  ]);
   const s = data.settings || {};
+  const txs = txData.transactions || [];
+  const pendingIntents = txData.pending_or_failed_intents || [];
 
   el.innerHTML = `
-    <div class="panel" style="max-width:680px;">
-      <h3 class="panel-title" style="margin-bottom:8px;">Payment &amp; QR Code Settings</h3>
-      <p style="font-size:0.84rem; color:var(--slate-600); margin-bottom:16px;">
-        Configure your receiving UPI ID, Bank Name, or upload a custom QR image. Only enabled payment methods will be shown to customers at Checkout.
-      </p>
-      <form id="payment-settings-form" style="display:flex; flex-direction:column; gap:12px;">
-        <div class="form-grid">
-          <div class="form-field"><label>Merchant / Store Name *</label><input type="text" id="ps-merchant" value="${s.merchant_name || 'AKS MiniMart'}" required /></div>
-          <div class="form-field"><label>Receiving Bank Name *</label><input type="text" id="ps-bank" value="${s.bank_name || ''}" placeholder="e.g. State Bank of India / HDFC Bank" /></div>
-        </div>
-        <div class="form-field">
-          <label>Merchant UPI ID (for dynamic GPay / PhonePe QR)</label>
-          <input type="text" id="ps-upi" value="${s.upi_id || ''}" placeholder="e.g. aksminimart@okaxis" />
-        </div>
-        <div class="form-field">
-          <label>Optional Custom QR Code Image (upload overrides auto-generated QR)</label>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="ps-qr-url" value="${s.qr_image_url || ''}" placeholder="Leave blank to auto-generate QR from UPI ID" style="flex:1;" />
-            <input type="file" id="ps-qr-file" accept="image/*" style="font-size:0.8rem;" />
-            <button type="button" class="btn btn-secondary btn-sm" onclick="uploadAdminQr()">Upload QR</button>
+    <div style="display:flex; flex-direction:column; gap:20px;">
+      <div class="panel" style="max-width:740px;">
+        <h3 class="panel-title" style="margin-bottom:8px;">Payment Gateway &amp; UPI QR Settings</h3>
+        <p style="font-size:0.84rem; color:var(--slate-600); margin-bottom:16px;">
+          Configure your store's UPI payment settings and business QR code. UPI payments are verified automatically via server-side gateway APIs and signed webhooks.
+        </p>
+        <form id="payment-settings-form" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="form-grid">
+            <div class="form-field"><label>Merchant / Store Name *</label><input type="text" id="ps-merchant" value="${s.merchant_name || 'AKS MiniMart'}" required /></div>
+            <div class="form-field"><label>Receiving Bank Name</label><input type="text" id="ps-bank" value="${s.bank_name || ''}" placeholder="e.g. State Bank of India / HDFC Bank" /></div>
           </div>
-          ${s.qr_image_url ? `<img src="${s.qr_image_url}" style="width:120px; height:120px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px;" />` : ''}
-        </div>
+          <div class="form-field">
+            <label>Business UPI ID</label>
+            <input type="text" id="ps-upi" value="${s.upi_id || ''}" placeholder="e.g. aksminimart@okaxis" />
+          </div>
+          <div class="form-field">
+            <label>Business UPI QR Code (Upload, Replace, or Disable)</label>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <input type="text" id="ps-qr-url" value="${s.qr_image_url || ''}" placeholder="QR image URL (leave blank to disable custom QR)" style="flex:1;" />
+              <input type="file" id="ps-qr-file" accept="image/*" style="font-size:0.8rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadAdminQr()">Upload / Replace QR</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="disableAdminQr()">Disable QR</button>
+            </div>
+            ${s.qr_image_url ? `<img src="${s.qr_image_url}" style="width:120px; height:120px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px;" />` : '<div style="font-size:0.78rem; color:var(--slate-500); margin-top:4px;">No custom QR image active.</div>'}
+          </div>
 
-        <div style="background:var(--green-50); padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.86rem;">
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-gpay" ${s.enable_gpay_qr ? 'checked' : ''} /> Enable Google Pay QR</label>
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-phonepe" ${s.enable_phonepe_qr ? 'checked' : ''} /> Enable PhonePe QR</label>
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-cod" ${s.enable_cod ? 'checked' : ''} /> Enable Cash on Delivery</label>
-          <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-other" ${s.enable_other_upi ? 'checked' : ''} /> Enable Other UPI</label>
-        </div>
+          <div style="background:var(--green-50); padding:12px; border-radius:8px; display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.86rem;">
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-gpay" ${s.enable_gpay_qr ? 'checked' : ''} /> Enable Google Pay (UPI Gateway)</label>
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-phonepe" ${s.enable_phonepe_qr ? 'checked' : ''} /> Enable PhonePe (UPI Gateway)</label>
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-other" ${s.enable_other_upi ? 'checked' : ''} /> Enable Paytm / Other UPI</label>
+            <label style="display:flex; align-items:center; gap:8px;"><input type="checkbox" id="ps-cod" ${s.enable_cod ? 'checked' : ''} /> Enable Cash on Delivery</label>
+          </div>
 
-        <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Payment QR Settings</button>
-      </form>
+          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Payment Settings</button>
+        </form>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h3 class="panel-title">Payment History &amp; Verified UPI Transactions (${txs.length})</h3>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Payment Ref</th><th>Order ID</th><th>Gateway Payment ID</th><th>Customer</th><th>Amount</th><th>Method / UPI</th><th>Status</th><th>Verified Via</th><th>Date</th></tr></thead>
+            <tbody>
+              ${txs.length === 0 ? '<tr><td colspan="9" style="text-align:center; color:var(--slate-500);">No verified gateway transactions yet.</td></tr>' : txs.map((t) => `
+                <tr>
+                  <td><code>${t.payment_ref}</code></td>
+                  <td><strong>${t.order_number || '—'}</strong></td>
+                  <td><code style="font-size:0.78rem;">${t.gateway_payment_id}</code></td>
+                  <td>${t.customer_name || 'Customer'}<div style="font-size:0.74rem; color:var(--slate-500);">${t.customer_email || ''}</div></td>
+                  <td><strong>${fmtINR(t.amount)}</strong></td>
+                  <td>${String(t.method || 'upi').toUpperCase()}${t.upi_vpa ? `<div style="font-size:0.74rem; color:var(--slate-500);">${t.upi_vpa}</div>` : ''}</td>
+                  <td><span class="badge badge-${t.status === 'PAID' ? 'green' : 'red'}">${t.status}</span></td>
+                  <td><span class="badge badge-blue">${t.verified_via}</span></td>
+                  <td style="font-size:0.78rem;">${t.created_at}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+        ${pendingIntents.length > 0 ? `
+          <h4 style="font-size:0.9rem; font-weight:700; margin:16px 0 8px; color:var(--slate-700);">Pending / Failed Payment Attempts (${pendingIntents.length})</h4>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Payment Ref</th><th>Gateway Order ID</th><th>Customer</th><th>Amount</th><th>Status</th><th>Reason</th><th>Date</th></tr></thead>
+              <tbody>
+                ${pendingIntents.map((pi) => `
+                  <tr>
+                    <td><code>${pi.payment_ref}</code></td>
+                    <td><code style="font-size:0.76rem;">${pi.gateway_order_id}</code></td>
+                    <td>${pi.customer_name || 'Customer'}</td>
+                    <td>${fmtINR(pi.amount)}</td>
+                    <td><span class="badge badge-${pi.status === 'failed' ? 'red' : 'amber'}">${pi.status.toUpperCase()}</span></td>
+                    <td style="font-size:0.78rem; color:var(--slate-600);">${pi.failure_reason || 'Awaiting completion'}</td>
+                    <td style="font-size:0.78rem;">${pi.created_at}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
     </div>
   `;
 
@@ -2090,13 +2145,19 @@ async function renderPaymentsSection() {
           enable_other_upi: document.getElementById('ps-other').checked,
         }),
       });
-      showToast('Payment QR settings saved & synced to Customer Checkout!');
+      showToast('Payment settings saved & synced!');
       renderPaymentsSection();
     } catch (err) {
       showToast(err.message, 'error');
     }
   });
 }
+
+window.disableAdminQr = () => {
+  const qrInput = document.getElementById('ps-qr-url');
+  if (qrInput) qrInput.value = '';
+  showToast('Custom QR cleared. Click Save Payment Settings to apply.');
+};
 
 window.uploadAdminQr = async () => {
   const fileInput = document.getElementById('ps-qr-file');

@@ -358,6 +358,25 @@ router.patch('/orders/:id/verify-payment', requirePermission('orders:manage'), (
   res.json({ ok: true, payment_status: 'bank_verified', bank_name: bankLabel });
 });
 
+router.get('/payment-transactions', requirePermission('dashboard:view'), (req, res) => {
+  const transactions = db.prepare(`
+    SELECT pt.*, c.full_name as customer_name, c.email as customer_email, c.mobile as customer_mobile
+    FROM payment_transactions pt
+    LEFT JOIN customers c ON c.id = pt.customer_id
+    ORDER BY pt.created_at DESC
+    LIMIT 100
+  `).all();
+  const intents = db.prepare(`
+    SELECT pi.*, c.full_name as customer_name, c.email as customer_email
+    FROM payment_intents pi
+    LEFT JOIN customers c ON c.id = pi.customer_id
+    WHERE pi.status != 'paid'
+    ORDER BY pi.created_at DESC
+    LIMIT 50
+  `).all();
+  res.json({ transactions, pending_or_failed_intents: intents });
+});
+
 // Brand & Logo Settings (Logo, Store Name, Tagline, Customer Care Details)
 router.get('/brand-settings', requirePermission('dashboard:view'), (req, res) => {
   const brand = db.prepare('SELECT * FROM brand_settings WHERE id = 1').get();

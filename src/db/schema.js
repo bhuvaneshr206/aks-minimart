@@ -580,6 +580,53 @@ function initSchema() {
     INSERT OR IGNORE INTO brand_settings (id, store_name, tagline, logo_url, support_phone, support_email, support_hours, delivery_eta_text)
     VALUES (1, 'AKS MiniMart', '10–20 Min Fresh Delivery', '', '', '', 'Daily 7:00 AM – 10:00 PM', 'Delivered in 15–20 mins');
     UPDATE brand_settings SET support_phone = '', support_email = '' WHERE id = 1 AND support_phone = '+91 98400 00000' AND support_email = 'support@aksminimart.in';
+
+    -- UPI Payment Intents (pending until verified by server-side gateway API / signed webhook)
+    CREATE TABLE IF NOT EXISTS payment_intents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payment_ref TEXT NOT NULL UNIQUE,
+      gateway TEXT NOT NULL DEFAULT 'razorpay',
+      gateway_order_id TEXT NOT NULL UNIQUE,
+      customer_id INTEGER NOT NULL,
+      amount REAL NOT NULL,
+      amount_paise INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      cart_json TEXT NOT NULL,
+      delivery_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'created' CHECK(status IN ('created', 'paid', 'failed')),
+      order_id INTEGER,
+      order_number TEXT,
+      failure_reason TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+    );
+
+    -- Verified Payment Transactions Ledger
+    CREATE TABLE IF NOT EXISTS payment_transactions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      payment_ref TEXT NOT NULL,
+      order_id INTEGER,
+      order_number TEXT,
+      customer_id INTEGER,
+      gateway TEXT NOT NULL DEFAULT 'razorpay',
+      gateway_order_id TEXT NOT NULL,
+      gateway_payment_id TEXT NOT NULL UNIQUE,
+      amount REAL NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'INR',
+      method TEXT,
+      upi_vpa TEXT,
+      status TEXT NOT NULL CHECK(status IN ('PAID', 'FAILED', 'PENDING')),
+      verified_via TEXT NOT NULL,
+      raw_payload TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL,
+      FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_pay_intents_gw ON payment_intents(gateway_order_id);
+    CREATE INDEX IF NOT EXISTS idx_pay_tx_order ON payment_transactions(order_id);
   `);
 }
 

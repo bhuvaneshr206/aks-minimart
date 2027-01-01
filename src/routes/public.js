@@ -4,6 +4,16 @@ const { db } = require('../db/schema');
 const { authenticateCustomer } = require('../middleware/auth');
 const { broadcastEvent } = require('../services/events');
 const { isValidCoordinate, getAllDeliveryZones, evaluateDeliveryLocation } = require('../services/deliveryZones');
+const {
+  getGatewayCredentials,
+  isGatewayConfigured,
+  verifyCheckoutSignature,
+  verifyWebhookSignature,
+  createGatewayOrder,
+  fetchGatewayPayment,
+  finalizeVerifiedUpiPayment,
+  recordFailedUpiPayment,
+} = require('../services/upiGateway');
 
 const router = express.Router();
 
@@ -132,7 +142,202 @@ router.get('/payment-settings', (req, res) => {
       enable_cod: 1,
       enable_other_upi: 0,
     },
+    gateway_configured: isGatewayConfigured(),
   });
+});
+
+// 1. Create a server-verified UPI Gateway Order (computes exact total on backend, never trusts frontend amount)
+router.post('/payments/upi/create-order', authenticateCustomer, async (req, res) => {
+  const {
+    customer_name,
+    customer_phone,
+    delivery_location = 'Map Pin',
+    delivery_address,
+    delivery_lat = null,
+    delivery_lng = null,
+    delivery_accuracy_m = null,
+    delivery_landmark = null,
+    delivery_instructions = null,
+    items,
+  } = req.body || {};
+
+  if (!customer_name || !customer_phone || !delivery_address) {
+    return res.status(400).json({ error: 'Customer name, phone, and delivery address are required.' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Cart is empty.' });
+  }
+
+  const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
+  const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
+  if (parsedLat !== null && !isValidCoordinate(parsedLat, parsedLng)) {
+    return res.status(400).json({ error: 'Invalid delivery GPS coordinates.' });
+  }
+  const zoneEval = evaluateDeliveryLocation(parsedLat, parsedLng);
+  if (!zoneEval.serviceable) {
+    return res.status(400).json({ error: zoneEval.message });
+  }
+
+  let subtotal = 0;
+  const verifiedItems = [];
+  try {
+    for (const item of items) {
+      const qty = parseInt(item.quantity, 10);
+      if (!Number.isInteger(qty) || qty <= 0) throw new Error('Invalid item quantity.');
+      const prod = db.prepare(`
+        SELECT p.id, p.name, p.selling_price, p.mrp, p.status, i.available_stock
+        FROM products p
+        JOIN inventory i ON i.product_id = p.id
+        WHERE p.id = ?
+      `).get(item.product_id);
+      if (!prod || prod.status !== 'active') throw new Error(`Product "${item.name || item.product_id}" is unavailable.`);
+      if (prod.available_stock < qty) throw new Error(`Insufficient stock for "${prod.name}". Only ${prod.available_stock} left.`);
+      let unitPrice = prod.selling_price;
+      let mrp = prod.mrp;
+      let variantId = null;
+      if (item.variant_id) {
+        const variant = db.prepare('SELECT * FROM product_variants WHERE id = ? AND product_id = ? AND is_active = 1').get(item.variant_id, prod.id);
+        if (variant) {
+          unitPrice = variant.selling_price;
+          mrp = variant.mrp;
+          variantId = variant.id;
+        }
+      }
+      const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+      subtotal += lineTotal;
+      verifiedItems.push({ product_id: prod.id, variant_id: variantId, product_name: prod.name, unit_price: unitPrice, mrp, quantity: qty, line_total: lineTotal });
+    }
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  const zoneMinFree = zoneEval.zone ? zoneEval.zone.min_free_delivery : 499;
+  const zoneBaseFee = zoneEval.zone ? zoneEval.zone.delivery_fee : 30;
+  const deliveryFee = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
+  const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
+  const amountPaise = Math.round(totalAmount * 100);
+  const paymentRef = 'AKS-PAY-' + Date.now() + '-' + Math.floor(1000 + Math.random() * 9000);
+
+  try {
+    const gwOrder = await createGatewayOrder({
+      amountPaise,
+      receipt: paymentRef,
+      notes: { customer_id: String(req.customer.id), payment_ref: paymentRef },
+    });
+
+    const deliveryMeta = {
+      customer_name: customer_name.trim(),
+      customer_phone: customer_phone.trim(),
+      delivery_location: String(delivery_location || 'Map Pin').trim(),
+      delivery_address: delivery_address.trim(),
+      delivery_lat: parsedLat,
+      delivery_lng: parsedLng,
+      delivery_accuracy_m: delivery_accuracy_m !== null && Number.isFinite(Number(delivery_accuracy_m)) ? Number(delivery_accuracy_m) : null,
+      delivery_landmark: delivery_landmark ? String(delivery_landmark).trim() : null,
+      delivery_instructions: delivery_instructions ? String(delivery_instructions).trim() : null,
+      delivery_zone_id: zoneEval.zone ? zoneEval.zone.id : null,
+      delivery_zone_name: zoneEval.zone ? zoneEval.zone.name : null,
+      subtotal,
+      delivery_fee: deliveryFee,
+    };
+
+    db.prepare(`
+      INSERT INTO payment_intents (payment_ref, gateway, gateway_order_id, customer_id, amount, amount_paise, currency, cart_json, delivery_json, status)
+      VALUES (?, 'razorpay', ?, ?, ?, ?, 'INR', ?, ?, 'created')
+    `).run(paymentRef, gwOrder.id, req.customer.id, totalAmount, amountPaise, JSON.stringify(verifiedItems), JSON.stringify(deliveryMeta));
+
+    const ps = db.prepare('SELECT merchant_name FROM payment_settings WHERE id = 1').get();
+    res.status(201).json({
+      key_id: getGatewayCredentials().keyId,
+      gateway_order_id: gwOrder.id,
+      payment_ref: paymentRef,
+      amount: totalAmount,
+      amount_paise: amountPaise,
+      currency: 'INR',
+      merchant_name: (ps && ps.merchant_name) || 'AKS MiniMart',
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message });
+  }
+});
+
+// 2. Verify UPI Payment Server-Side (HMAC signature + direct Gateway Payments API fetch)
+router.post('/payments/upi/verify', authenticateCustomer, async (req, res) => {
+  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
+  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+    return res.status(400).json({ error: 'Missing gateway payment verification parameters.' });
+  }
+
+  const intent = db.prepare('SELECT * FROM payment_intents WHERE gateway_order_id = ? AND customer_id = ?')
+    .get(String(razorpay_order_id), req.customer.id);
+  if (!intent) {
+    return res.status(404).json({ error: 'Payment reference not found for your account.' });
+  }
+
+  if (!verifyCheckoutSignature({
+    gatewayOrderId: razorpay_order_id,
+    gatewayPaymentId: razorpay_payment_id,
+    signature: razorpay_signature,
+  })) {
+    return res.status(400).json({ error: 'Invalid payment signature. Payment not verified.' });
+  }
+
+  try {
+    const gatewayPayment = await fetchGatewayPayment(razorpay_payment_id);
+    const result = finalizeVerifiedUpiPayment({ intent, gatewayPayment, verifiedVia: 'gateway_api' });
+    res.json({
+      ok: true,
+      duplicate: result.duplicate,
+      order: result.order,
+    });
+  } catch (err) {
+    recordFailedUpiPayment({ intent, gatewayPayment: { id: razorpay_payment_id }, reason: err.message, verifiedVia: 'gateway_api' });
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// 3. Signed Razorpay Webhook (idempotent, verifies HMAC-SHA256 x-razorpay-signature)
+router.post('/payments/webhook/razorpay', async (req, res) => {
+  const signature = req.headers['x-razorpay-signature'];
+  if (!verifyWebhookSignature({ rawBody: req.rawBody, signature })) {
+    return res.status(401).json({ error: 'Invalid webhook signature.' });
+  }
+
+  const event = req.body || {};
+  const eventType = event.event;
+  const paymentEntity = event.payload && event.payload.payment && event.payload.payment.entity;
+  if (!paymentEntity || !paymentEntity.order_id) {
+    return res.json({ ok: true, ignored: true });
+  }
+
+  const intent = db.prepare('SELECT * FROM payment_intents WHERE gateway_order_id = ?').get(paymentEntity.order_id);
+  if (!intent) {
+    return res.json({ ok: true, ignored: 'unknown_order' });
+  }
+
+  if (eventType === 'payment.captured' || eventType === 'order.paid') {
+    try {
+      const verifiedPayment = isGatewayConfigured()
+        ? await fetchGatewayPayment(paymentEntity.id).catch(() => paymentEntity)
+        : paymentEntity;
+      const result = finalizeVerifiedUpiPayment({ intent, gatewayPayment: verifiedPayment, verifiedVia: 'webhook' });
+      return res.json({ ok: true, duplicate: result.duplicate, order_number: result.order.order_number });
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
+  if (eventType === 'payment.failed') {
+    recordFailedUpiPayment({
+      intent,
+      gatewayPayment: paymentEntity,
+      reason: paymentEntity.error_description || 'UPI payment failed',
+      verifiedVia: 'webhook',
+    });
+    return res.json({ ok: true, status: 'failed_recorded' });
+  }
+
+  res.json({ ok: true, ignored: eventType });
 });
 
 // Generate scannable UPI QR Code SVG/DataURL for Google Pay / PhonePe using Admin Payment Settings
@@ -317,26 +522,19 @@ router.post('/orders', authenticateCustomer, (req, res) => {
   if (!zoneEval.serviceable) {
     return res.status(400).json({ error: zoneEval.message });
   }
-  const allowedPayments = ['Google Pay QR', 'PhonePe QR', 'Cash on Delivery', 'Other UPI'];
-  const finalPaymentMethod = allowedPayments.includes(payment_method) ? payment_method : 'Cash on Delivery';
+  if (payment_method !== 'Cash on Delivery') {
+    return res.status(400).json({
+      error: 'UPI payments must be verified automatically through the UPI Payment Gateway before order confirmation.',
+    });
+  }
+  const finalPaymentMethod = 'Cash on Delivery';
 
   const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
-  if (paySettings) {
-    if (finalPaymentMethod === 'Google Pay QR' && !paySettings.enable_gpay_qr) {
-      return res.status(400).json({ error: 'Google Pay QR is currently disabled by Admin.' });
-    }
-    if (finalPaymentMethod === 'PhonePe QR' && !paySettings.enable_phonepe_qr) {
-      return res.status(400).json({ error: 'PhonePe QR is currently disabled by Admin.' });
-    }
-    if (finalPaymentMethod === 'Cash on Delivery' && !paySettings.enable_cod) {
-      return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
-    }
-    if (finalPaymentMethod === 'Other UPI' && !paySettings.enable_other_upi) {
-      return res.status(400).json({ error: 'Other UPI is currently disabled by Admin.' });
-    }
+  if (paySettings && !paySettings.enable_cod) {
+    return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
   }
 
-  const initialPaymentStatus = finalPaymentMethod === 'Cash on Delivery' ? 'cod_pending' : 'pending_bank_verification';
+  const initialPaymentStatus = 'cod_pending';
 
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Cart is empty.' });

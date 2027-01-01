@@ -807,28 +807,46 @@ window.confirmDeliveryLocation = async () => {
   showToast('Delivery location confirmed and saved to your profile!');
 };
 
+let gatewayConfigured = false;
+let razorpayScriptPromise = null;
+
+function ensureRazorpayLoaded() {
+  if (window.Razorpay) return Promise.resolve();
+  if (!razorpayScriptPromise) {
+    razorpayScriptPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      s.async = true;
+      s.onload = () => resolve();
+      s.onerror = () => reject(new Error('Unable to load Razorpay UPI Checkout.'));
+      document.head.appendChild(s);
+    });
+  }
+  return razorpayScriptPromise;
+}
+
 window.handlePaymentMethodChange = async () => {
   const sel = document.getElementById('payment-method');
   const method = sel ? sel.value : '';
   const qrBox = document.getElementById('upi-qr-box');
-  if (method === 'Google Pay QR' || method === 'PhonePe QR') {
+  const placeBtn = document.getElementById('place-order-btn');
+  if (method === 'UPI Gateway') {
     const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
-    const delivery = subtotal < 499 ? 30 : 0;
+    const zoneMinFree = state.zoneInfo && state.zoneInfo.zone ? Number(state.zoneInfo.zone.min_free_delivery || 499) : 499;
+    const zoneBaseFee = state.zoneInfo && state.zoneInfo.zone ? Number(state.zoneInfo.zone.delivery_fee || 0) : 30;
+    const delivery = zoneMinFree > 0 && subtotal >= zoneMinFree ? 0 : zoneBaseFee;
     const total = subtotal + delivery;
-    qrBox.style.display = 'block';
-    document.getElementById('upi-qr-title').textContent = `Scan with ${method === 'Google Pay QR' ? 'Google Pay' : 'PhonePe'} to Pay ${fmtINR(total)}`;
-    try {
-      const res = await fetch(`/api/public/upi-qr?amount=${total}&app=${encodeURIComponent(method)}`);
-      const data = await res.json();
-      if (!res.ok) {
-        document.getElementById('upi-id-text').textContent = data.error || 'QR not configured by Admin.';
-        return;
-      }
-      document.getElementById('upi-qr-img').src = data.qr_data_url;
-      document.getElementById('upi-id-text').textContent = `UPI ID: ${data.upi_id || 'Custom QR'}${data.bank_name ? ' • Bank: ' + data.bank_name : ''} • Amount: ${fmtINR(total)}`;
-    } catch (_) {}
+    if (qrBox) {
+      qrBox.style.display = 'block';
+      document.getElementById('upi-qr-title').textContent = `Pay Exact Amount ${fmtINR(total)} via UPI`;
+      document.getElementById('upi-id-text').textContent = gatewayConfigured
+        ? 'Supports Google Pay, PhonePe, Paytm & any UPI app. Order confirms automatically after server-side payment verification.'
+        : 'UPI Gateway keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server yet.';
+    }
+    if (placeBtn) placeBtn.textContent = `Pay ${fmtINR(total)} via UPI →`;
   } else {
-    qrBox.style.display = 'none';
+    if (qrBox) qrBox.style.display = 'none';
+    if (placeBtn) placeBtn.textContent = 'Place Order (Cash on Delivery)';
   }
 };
 
@@ -839,11 +857,12 @@ async function loadCheckoutPaymentOptions() {
     const res = await fetch('/api/public/payment-settings');
     const data = await res.json();
     const ps = data.payment_settings || {};
+    gatewayConfigured = Boolean(data.gateway_configured);
     const opts = [];
-    if (ps.enable_gpay_qr) opts.push('<option value="Google Pay QR">Google Pay (Scan QR Code)</option>');
-    if (ps.enable_phonepe_qr) opts.push('<option value="PhonePe QR">PhonePe (Scan QR Code)</option>');
+    if (ps.enable_gpay_qr || ps.enable_phonepe_qr || ps.enable_other_upi) {
+      opts.push('<option value="UPI Gateway">UPI (Google Pay / PhonePe / Paytm — Auto-Verified)</option>');
+    }
     if (ps.enable_cod) opts.push('<option value="Cash on Delivery">Cash on Delivery (COD)</option>');
-    if (ps.enable_other_upi) opts.push('<option value="Other UPI">Other (UPI ID / Card on Delivery)</option>');
     sel.innerHTML = opts.length ? opts.join('') : '<option value="">No payment method enabled by Admin</option>';
     document.getElementById('place-order-btn').disabled = opts.length === 0;
   } catch (_) {}
@@ -923,38 +942,7 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   btn.disabled = true;
   btn.textContent = 'Verifying stock & prices...';
 
-  try {
-    const paymentMethod = document.getElementById('payment-method').value;
-    const paymentRef = document.getElementById('payment-ref')?.value.trim() || null;
-    const res = await fetch('/api/public/orders', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        customer_name: document.getElementById('cust-name').value,
-        customer_phone: document.getElementById('cust-phone').value,
-        delivery_location: document.getElementById('cust-location').value.trim() || 'Map Pin',
-        delivery_address: document.getElementById('cust-address').value,
-        delivery_lat: state.pinnedLat,
-        delivery_lng: state.pinnedLng,
-        delivery_accuracy_m: state.pinnedAccuracyM || null,
-        delivery_landmark: document.getElementById('cust-landmark')?.value.trim() || null,
-        delivery_instructions: document.getElementById('cust-instructions')?.value.trim() || null,
-        payment_method: paymentMethod,
-        payment_ref: paymentRef,
-        items: state.cart,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.error || 'Checkout failed.', 'error');
-      if (res.status === 401) openCheckoutModal();
-      loadCatalog();
-      return;
-    }
-
+  function showOrderConfirmation(order, methodLabel) {
     state.cart = [];
     saveCart();
     loadCatalog();
@@ -965,20 +953,115 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     conf.innerHTML = `
       <div style="font-size:2.4rem; margin-bottom:8px;">✅</div>
       <h4 style="font-size:1.2rem; font-weight:800; color:var(--green-800);">Order Placed Successfully!</h4>
-      <p style="margin:6px 0; font-size:0.95rem;">Order ID: <strong>${data.order.order_number}</strong></p>
+      <p style="margin:6px 0; font-size:0.95rem;">Order ID: <strong>${order.order_number}</strong></p>
       <div style="background:var(--green-50); border:1px dashed var(--green-600); padding:10px; border-radius:8px; margin:10px auto; max-width:260px;">
         <div style="font-size:0.78rem; color:var(--slate-600);">Share with Delivery Rider</div>
-        <div style="font-size:1.25rem; font-weight:800; color:var(--green-800); letter-spacing:3px;">Delivery OTP: ${data.order.delivery_otp || '----'}</div>
+        <div style="font-size:1.25rem; font-weight:800; color:var(--green-800); letter-spacing:3px;">Delivery OTP: ${order.delivery_otp || '----'}</div>
       </div>
-      <p style="color:var(--slate-600); font-size:0.86rem;">Payment: <strong>${paymentMethod}</strong> • Total: <strong>${fmtINR(data.order.total_amount)}</strong></p>
+      <p style="color:var(--slate-600); font-size:0.86rem;">Payment: <strong>${methodLabel} (${order.payment_status || 'PAID'})</strong> • Total: <strong>${fmtINR(order.total_amount)}</strong></p>
       <div style="display:flex; gap:8px; justify-content:center; margin-top:14px; flex-wrap:wrap;">
         <a href="/account?view=dashboard" class="btn btn-outline-green">View in My Orders →</a>
         <button class="btn btn-primary" onclick="document.getElementById('checkout-modal-overlay').classList.remove('open')">Continue Shopping</button>
       </div>
     `;
+  }
+
+  const orderPayload = {
+    customer_name: document.getElementById('cust-name').value,
+    customer_phone: document.getElementById('cust-phone').value,
+    delivery_location: document.getElementById('cust-location').value.trim() || 'Map Pin',
+    delivery_address: document.getElementById('cust-address').value,
+    delivery_lat: state.pinnedLat,
+    delivery_lng: state.pinnedLng,
+    delivery_accuracy_m: state.pinnedAccuracyM || null,
+    delivery_landmark: document.getElementById('cust-landmark')?.value.trim() || null,
+    delivery_instructions: document.getElementById('cust-instructions')?.value.trim() || null,
+    items: state.cart,
+  };
+
+  try {
+    const paymentMethod = document.getElementById('payment-method').value;
+
+    if (paymentMethod === 'UPI Gateway') {
+      const createRes = await fetch('/api/public/payments/upi/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(orderPayload),
+      });
+      const gw = await createRes.json();
+      if (!createRes.ok) {
+        showToast(gw.error || 'Could not initiate UPI payment.', 'error');
+        return;
+      }
+
+      await ensureRazorpayLoaded();
+      const rzp = new window.Razorpay({
+        key: gw.key_id,
+        amount: gw.amount_paise,
+        currency: gw.currency,
+        name: gw.merchant_name || 'AKS MiniMart',
+        description: `Order Ref: ${gw.payment_ref}`,
+        order_id: gw.gateway_order_id,
+        prefill: {
+          name: orderPayload.customer_name,
+          contact: orderPayload.customer_phone,
+        },
+        theme: { color: '#15803d' },
+        handler: async (response) => {
+          try {
+            const vRes = await fetch('/api/public/payments/upi/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify(response),
+            });
+            const vData = await vRes.json();
+            if (!vRes.ok) {
+              showToast(vData.error || 'Payment verification failed.', 'error');
+              return;
+            }
+            showToast('UPI Payment Verified!');
+            showOrderConfirmation(vData.order, vData.order.payment_method || 'UPI');
+          } catch (err) {
+            showToast(err.message || 'Verification error.', 'error');
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            showToast('Payment cancelled. Order was not placed.', 'warning');
+          },
+        },
+      });
+      rzp.on('payment.failed', (resp) => {
+        const reason = (resp && resp.error && resp.error.description) || 'UPI payment failed.';
+        showToast(reason, 'error');
+      });
+      rzp.open();
+      return;
+    }
+
+    const res = await fetch('/api/public/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        ...orderPayload,
+        payment_method: paymentMethod,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || 'Checkout failed.', 'error');
+      if (res.status === 401) openCheckoutModal();
+      loadCatalog();
+      return;
+    }
+
+    showOrderConfirmation(data.order, paymentMethod);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Place Order (Backend Verified)';
+    handlePaymentMethodChange();
   }
 });
 

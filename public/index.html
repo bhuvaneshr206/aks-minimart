@@ -234,19 +234,15 @@
         <div>
           <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:6px;">Payment Method *</label>
           <select id="payment-method" onchange="handlePaymentMethodChange()" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px; background:var(--white); font-weight:600;">
-            <option value="Google Pay QR">Google Pay (Scan QR Code)</option>
-            <option value="PhonePe QR">PhonePe (Scan QR Code)</option>
+            <option value="UPI Gateway">UPI (Google Pay / PhonePe / Paytm — Auto-Verified)</option>
             <option value="Cash on Delivery">Cash on Delivery (COD)</option>
-            <option value="Other UPI">Other (UPI ID / Card on Delivery)</option>
           </select>
         </div>
 
-        <!-- Dynamic UPI QR Code Box -->
-        <div id="upi-qr-box" style="display:none; background:var(--white); border:1px solid var(--green-500); border-radius:10px; padding:12px; text-align:center;">
-          <div id="upi-qr-title" style="font-weight:700; font-size:0.9rem; color:var(--green-800); margin-bottom:6px;"></div>
-          <img id="upi-qr-img" src="" alt="UPI Payment QR" style="width:180px; height:180px; margin:0 auto; display:block;" />
-          <div id="upi-id-text" style="font-size:0.8rem; color:var(--slate-600); margin-top:6px;"></div>
-          <input type="text" id="payment-ref" placeholder="Enter UPI Transaction / UTR ID (optional)" style="width:100%; margin-top:8px; padding:7px 10px; border:1px solid var(--slate-300); border-radius:6px; font-size:0.82rem;" />
+        <!-- Automatic UPI Gateway Info Box (No manual UTR accepted) -->
+        <div id="upi-qr-box" style="display:none; background:var(--green-50); border:1px solid var(--green-500); border-radius:10px; padding:12px; text-align:center;">
+          <div id="upi-qr-title" style="font-weight:800; font-size:0.94rem; color:var(--green-800); margin-bottom:4px;"></div>
+          <div id="upi-id-text" style="font-size:0.82rem; color:var(--slate-700);">Pay securely via Google Pay, PhonePe, Paytm, or any UPI app. Your order is confirmed automatically after server-side verification.</div>
         </div>
 
         <div id="checkout-summary" style="background:var(--green-50); padding:12px; border-radius:8px; font-size:0.88rem;"></div>
@@ -297,6 +293,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="/lib/leaflet/leaflet.js"></script>
-  <script src="/js/store.js?v=5"></script>
+  <script src="/js/store.js?v=6"></script>
 </body>
 </html>
