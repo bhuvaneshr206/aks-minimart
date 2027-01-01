@@ -18,8 +18,12 @@
   <header class="store-header">
     <div class="header-top">
       <a href="/" class="brand-logo" id="store-logo">
-        <div class="brand-mark">AKS</div>
-        <span>AKS MiniMart</span>
+        <div class="brand-mark" id="store-brand-mark">AKS</div>
+        <img id="store-brand-logo-img" src="" alt="Logo" style="display:none; width:38px; height:38px; object-fit:contain; border-radius:8px;" />
+        <div>
+          <span id="store-brand-name">AKS MiniMart</span>
+          <div id="store-brand-eta" style="font-size:0.7rem; color:var(--green-700); font-weight:600; line-height:1;">10–20 Min Fresh Delivery</div>
+        </div>
       </a>
 
       <div class="search-box">
@@ -28,6 +32,7 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="open-care-btn" onclick="openCustomerCareModal()">🎧 Customer Care</button>
         <a href="/account" class="btn btn-outline-green btn-sm" id="customer-account-link">👤 Login / Account</a>
         <div id="customer-welcome-wrap" style="display:none; align-items:center; gap:8px;">
           <span id="customer-welcome-name" class="badge badge-green" style="padding:6px 10px; font-size:0.82rem;"></span>
@@ -226,6 +231,17 @@
         <button type="submit" class="btn btn-primary" id="place-order-btn" style="width:100%;">Place Order (Backend Verified)</button>
       </form>
       <div id="order-confirmation" style="display:none; text-align:center; padding:16px 0;"></div>
+    </div>
+  </div>
+
+  <!-- Customer Care Modal -->
+  <div class="overlay" id="care-modal-overlay">
+    <div class="modal-card" style="max-width:440px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h3 style="font-size:1.15rem; font-weight:700;">🎧 Customer Care &amp; Help</h3>
+        <button onclick="document.getElementById('care-modal-overlay').classList.remove('open')" style="font-size:1.25rem; color:var(--slate-500);">✕</button>
+      </div>
+      <div id="care-modal-body" style="font-size:0.9rem; color:var(--slate-700); display:flex; flex-direction:column; gap:10px;"></div>
     </div>
   </div>
 

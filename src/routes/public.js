@@ -6,6 +6,22 @@ const { broadcastEvent } = require('../services/events');
 
 const router = express.Router();
 
+// Public brand & customer care settings configured by Admin
+router.get('/brand-settings', (req, res) => {
+  const b = db.prepare('SELECT store_name, tagline, logo_url, support_phone, support_email, support_hours, delivery_eta_text FROM brand_settings WHERE id = 1').get();
+  res.json({
+    brand_settings: b || {
+      store_name: 'AKS MiniMart',
+      tagline: '10–20 Min Fresh Delivery',
+      logo_url: '',
+      support_phone: '+91 98400 00000',
+      support_email: 'support@aksminimart.in',
+      support_hours: 'Daily 7:00 AM – 10:00 PM',
+      delivery_eta_text: 'Delivered in 15–20 mins',
+    },
+  });
+});
+
 // Public payment settings configured by Admin
 router.get('/payment-settings', (req, res) => {
   const s = db.prepare('SELECT merchant_name, upi_id, bank_name, qr_image_url, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi FROM payment_settings WHERE id = 1').get();

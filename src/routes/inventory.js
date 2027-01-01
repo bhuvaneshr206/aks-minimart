@@ -6,12 +6,13 @@ const { broadcastEvent } = require('../services/events');
 const router = express.Router();
 router.use(authenticateAdmin);
 
-// Dashboard overview KPIs
+// Dashboard overview KPIs (Blinkit / Amazon / Flipkart Executive Summary)
 router.get('/dashboard', requirePermission('dashboard:view'), (req, res) => {
   const orderStats = db.prepare(`
     SELECT
       COUNT(*) as total_orders,
       COALESCE(SUM(CASE WHEN status != 'cancelled' THEN total_amount ELSE 0 END), 0) as total_revenue,
+      COALESCE(AVG(CASE WHEN status != 'cancelled' THEN total_amount END), 0) as avg_order_value,
       COUNT(CASE WHEN status = 'delivered' THEN 1 END) as delivered_orders,
       COUNT(CASE WHEN status = 'placed' THEN 1 END) as pending_orders,
       COUNT(CASE WHEN status = 'preparing' THEN 1 END) as preparing_orders,
@@ -28,6 +29,24 @@ router.get('/dashboard', requirePermission('dashboard:view'), (req, res) => {
     FROM products
   `).get();
 
+  const customerCount = db.prepare('SELECT COUNT(*) as cnt FROM customers WHERE deleted_at IS NULL').get().cnt;
+  const openTicketsCount = db.prepare("SELECT COUNT(*) as cnt FROM support_tickets WHERE status != 'resolved'").get().cnt;
+
+  const paymentBreakdown = db.prepare(`
+    SELECT COALESCE(payment_method, 'Cash on Delivery') as method, COUNT(*) as count, COALESCE(SUM(total_amount), 0) as amount
+    FROM orders WHERE status != 'cancelled'
+    GROUP BY COALESCE(payment_method, 'Cash on Delivery')
+  `).all();
+
+  const topProducts = db.prepare(`
+    SELECT p.id, p.name, p.selling_price, COALESCE(i.sold_quantity, 0) as sold_quantity, COALESCE(i.available_stock, 0) as available_stock
+    FROM products p
+    LEFT JOIN inventory i ON i.product_id = p.id
+    WHERE p.status != 'archived'
+    ORDER BY i.sold_quantity DESC
+    LIMIT 5
+  `).all();
+
   const lowStockAlerts = db.prepare(`
     SELECT p.id, p.name, p.primary_barcode, i.available_stock, i.min_stock_level, i.stock_unit,
            (SELECT image_url FROM product_images WHERE product_id = p.id ORDER BY is_primary DESC LIMIT 1) as primary_image
@@ -41,7 +60,17 @@ router.get('/dashboard', requirePermission('dashboard:view'), (req, res) => {
   const recentOrders = db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 6').all();
   const serviceAreas = db.prepare('SELECT * FROM service_areas ORDER BY id ASC').all();
 
-  res.json({ orderStats, productStats, lowStockAlerts, recentOrders, serviceAreas });
+  res.json({
+    orderStats,
+    productStats,
+    customerCount,
+    openTicketsCount,
+    paymentBreakdown,
+    topProducts,
+    lowStockAlerts,
+    recentOrders,
+    serviceAreas,
+  });
 });
 
 // Inventory overview
@@ -321,6 +350,131 @@ router.patch('/orders/:id/verify-payment', requirePermission('orders:manage'), (
 
   logAudit(req.admin, 'verify_bank_payment', 'order', order.id, { payment_status: order.payment_status }, { payment_status: 'bank_verified' }, req);
   res.json({ ok: true, payment_status: 'bank_verified', bank_name: bankLabel });
+});
+
+// Brand & Logo Settings (Logo, Store Name, Tagline, Customer Care Details)
+router.get('/brand-settings', requirePermission('dashboard:view'), (req, res) => {
+  const brand = db.prepare('SELECT * FROM brand_settings WHERE id = 1').get();
+  res.json({ brand });
+});
+
+router.put('/brand-settings', requirePermission('dashboard:view'), (req, res) => {
+  if (!['super_admin', 'store_manager'].includes(req.admin.role)) {
+    return res.status(403).json({ error: 'Only Super Admin or Store Manager can update Brand Settings.' });
+  }
+  const {
+    store_name = 'AKS MiniMart',
+    tagline = '10–20 Min Fresh Delivery',
+    logo_url = '',
+    support_phone = '+91 98400 00000',
+    support_email = 'support@aksminimart.in',
+    support_hours = 'Daily 7:00 AM – 10:00 PM',
+    delivery_eta_text = 'Delivered in 15–20 mins',
+  } = req.body || {};
+
+  db.prepare(`
+    UPDATE brand_settings
+    SET store_name = ?, tagline = ?, logo_url = ?, support_phone = ?, support_email = ?, support_hours = ?, delivery_eta_text = ?,
+        updated_by = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE id = 1
+  `).run(
+    String(store_name || 'AKS MiniMart').trim(),
+    String(tagline || '').trim(),
+    String(logo_url || '').trim(),
+    String(support_phone || '').trim(),
+    String(support_email || '').trim(),
+    String(support_hours || '').trim(),
+    String(delivery_eta_text || '').trim(),
+    req.admin.id
+  );
+
+  logAudit(req.admin, 'update_brand_settings', 'brand_settings', 1, null, { store_name, logo_url, support_phone }, req);
+  broadcastEvent('catalog_refresh', { brand_updated: true });
+  res.json({ ok: true, brand: db.prepare('SELECT * FROM brand_settings WHERE id = 1').get() });
+});
+
+// Customers CRM (never exposes password hashes)
+router.get('/customers', requirePermission('dashboard:view'), (req, res) => {
+  const customers = db.prepare(`
+    SELECT c.id, c.full_name, c.email, c.mobile, c.auth_providers, c.email_verified, c.is_active, c.created_at,
+           COUNT(o.id) as order_count,
+           COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_amount ELSE 0 END), 0) as total_spent
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    WHERE c.deleted_at IS NULL
+    GROUP BY c.id
+    ORDER BY c.created_at DESC
+    LIMIT 100
+  `).all();
+  res.json({ customers });
+});
+
+// Customer Care & Support Tickets
+router.get('/support-tickets', requirePermission('dashboard:view'), (req, res) => {
+  const tickets = db.prepare(`
+    SELECT t.*, c.full_name as customer_name, c.email as customer_email, c.mobile as customer_phone
+    FROM support_tickets t
+    JOIN customers c ON c.id = t.customer_id
+    ORDER BY (t.status = 'open') DESC, t.created_at DESC
+    LIMIT 100
+  `).all();
+  res.json({ tickets });
+});
+
+router.patch('/support-tickets/:id', requirePermission('orders:manage'), (req, res) => {
+  const { status, admin_reply } = req.body || {};
+  const ticket = db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(req.params.id);
+  if (!ticket) return res.status(404).json({ error: 'Support ticket not found.' });
+
+  const nextStatus = ['open', 'in_progress', 'resolved'].includes(status) ? status : ticket.status;
+  db.prepare(`
+    UPDATE support_tickets
+    SET status = ?, admin_reply = COALESCE(?, admin_reply), updated_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(nextStatus, admin_reply !== undefined ? String(admin_reply).trim() : null, ticket.id);
+
+  db.prepare(`
+    INSERT INTO customer_notifications (customer_id, title, message, type)
+    VALUES (?, ?, ?, 'info')
+  `).run(
+    ticket.customer_id,
+    `Customer Care Update: ${ticket.subject}`,
+    admin_reply ? `Support Reply: ${admin_reply} (Status: ${nextStatus})` : `Your support ticket status is now: ${nextStatus}`
+  );
+
+  logAudit(req.admin, 'reply_support_ticket', 'support_ticket', ticket.id, { status: ticket.status }, { status: nextStatus, admin_reply }, req);
+  res.json({ ok: true });
+});
+
+// Coupons & Offers Management
+router.get('/coupons', requirePermission('dashboard:view'), (req, res) => {
+  const coupons = db.prepare('SELECT * FROM coupons ORDER BY id DESC').all();
+  res.json({ coupons });
+});
+
+router.post('/coupons', requirePermission('orders:manage'), (req, res) => {
+  const { code, title, description = '', discount_type = 'amount', discount_value, min_order = 0 } = req.body || {};
+  if (!code || !title || !Number.isFinite(Number(discount_value))) {
+    return res.status(400).json({ error: 'Coupon code, title, and discount value are required.' });
+  }
+  try {
+    const r = db.prepare(`
+      INSERT INTO coupons (code, title, description, discount_type, discount_value, min_order, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, 1)
+    `).run(String(code).trim().toUpperCase(), String(title).trim(), description, discount_type, Number(discount_value), Number(min_order || 0));
+    logAudit(req.admin, 'create_coupon', 'coupon', r.lastInsertRowid, null, { code, discount_value }, req);
+    res.status(201).json({ id: r.lastInsertRowid });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.patch('/coupons/:id/toggle', requirePermission('orders:manage'), (req, res) => {
+  const c = db.prepare('SELECT * FROM coupons WHERE id = ?').get(req.params.id);
+  if (!c) return res.status(404).json({ error: 'Coupon not found.' });
+  const next = c.is_active ? 0 : 1;
+  db.prepare('UPDATE coupons SET is_active = ? WHERE id = ?').run(next, c.id);
+  res.json({ ok: true, is_active: Boolean(next) });
 });
 
 module.exports = router;

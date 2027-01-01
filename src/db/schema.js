@@ -537,6 +537,21 @@ function initSchema() {
     );
     INSERT OR IGNORE INTO payment_settings (id, merchant_name, upi_id, bank_name, enable_gpay_qr, enable_phonepe_qr, enable_cod, enable_other_upi)
     VALUES (1, 'AKS MiniMart', 'aksminimart@okaxis', 'AKS Business Bank', 1, 1, 1, 1);
+
+    CREATE TABLE IF NOT EXISTS brand_settings (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      store_name TEXT NOT NULL DEFAULT 'AKS MiniMart',
+      tagline TEXT DEFAULT '10–20 Min Fresh Delivery',
+      logo_url TEXT DEFAULT '',
+      support_phone TEXT DEFAULT '+91 98400 00000',
+      support_email TEXT DEFAULT 'support@aksminimart.in',
+      support_hours TEXT DEFAULT 'Daily 7:00 AM – 10:00 PM',
+      delivery_eta_text TEXT DEFAULT 'Delivered in 15–20 mins',
+      updated_by INTEGER,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT OR IGNORE INTO brand_settings (id, store_name, tagline, logo_url, support_phone, support_email, support_hours, delivery_eta_text)
+    VALUES (1, 'AKS MiniMart', '10–20 Min Fresh Delivery', '', '+91 98400 00000', 'support@aksminimart.in', 'Daily 7:00 AM – 10:00 PM', 'Delivered in 15–20 mins');
   `);
 }
 

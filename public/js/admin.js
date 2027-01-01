@@ -275,16 +275,34 @@ async function enterAdminShell() {
   if (staffBtn) staffBtn.style.display = adminState.user.role === 'super_admin' ? 'flex' : 'none';
 
   try {
-    const [catData, supData] = await Promise.all([
+    const [catData, supData, brandData] = await Promise.all([
       api('/api/admin/categories'),
       api('/api/admin/suppliers'),
+      api('/api/admin/brand-settings'),
     ]);
     adminState.categories = catData.categories || [];
     adminState.subcategories = catData.subcategories || [];
     adminState.suppliers = supData.suppliers || [];
+    applyAdminBrand(brandData.brand);
   } catch (_) {}
 
   navigateTo('dashboard');
+}
+
+function applyAdminBrand(brand) {
+  if (!brand) return;
+  const nameEl = document.getElementById('admin-brand-name');
+  const markEl = document.getElementById('admin-brand-mark');
+  const imgEl = document.getElementById('admin-brand-logo-img');
+  if (nameEl && brand.store_name) nameEl.textContent = brand.store_name;
+  if (brand.logo_url && imgEl && markEl) {
+    imgEl.src = brand.logo_url;
+    imgEl.style.display = 'block';
+    markEl.style.display = 'none';
+  } else if (imgEl && markEl) {
+    imgEl.style.display = 'none';
+    markEl.style.display = 'flex';
+  }
 }
 
 // Sidebar Navigation
@@ -304,12 +322,16 @@ function navigateTo(section) {
   });
 
   const titles = {
-    dashboard: ['Dashboard Overview', 'Real-time store KPIs, recent orders & low stock alerts'],
+    dashboard: ['Executive Dashboard', 'Blinkit / Amazon-style store KPIs, payment analytics, top products & alerts'],
     scanner: ['Products & Inventory → Barcode Scanner', 'Camera, USB, Bluetooth, Manual & Bulk Barcode Management'],
     products: ['Products Catalog', 'Manage Draft, Active, Disabled, and Archived products'],
     inventory: ['Inventory & Low Stock Alerts', 'Stock levels, adjustments & movement audit trail'],
     suppliers: ['Suppliers & Stock Purchases', 'Record supplier invoices without auto-changing selling prices'],
     orders: ['Orders Management', 'Track customer orders & verify bank-side payments'],
+    customers: ['Customers CRM', 'Registered customers, order counts & lifetime spend'],
+    support: ['Customer Care & Support Desk', 'Respond to customer tickets & send instant support updates'],
+    coupons: ['Coupons & Offers', 'Create and manage promotional discount codes'],
+    brand: ['Brand, Logo & Customer Care Settings', 'Upload Store Logo, set Store Tagline & Support Contact'],
     payments: ['Payment & QR Code Settings', 'Configure UPI ID, Bank Name, custom QR image, and payment methods'],
     staff: ['Staff & Role Management', 'Create staff accounts with granular roles, permissions, and 2FA'],
     audit: ['Admin Audit Logs', 'Complete security & change history across all roles'],
@@ -324,6 +346,10 @@ function navigateTo(section) {
   else if (section === 'inventory') renderInventorySection();
   else if (section === 'suppliers') renderSuppliersSection();
   else if (section === 'orders') renderOrdersSection();
+  else if (section === 'customers') renderCustomersSection();
+  else if (section === 'support') renderSupportSection();
+  else if (section === 'coupons') renderCouponsSection();
+  else if (section === 'brand') renderBrandSection();
   else if (section === 'payments') renderPaymentsSection();
   else if (section === 'staff') renderStaffSection();
   else if (section === 'audit') renderAuditSection();
@@ -381,7 +407,17 @@ async function renderDashboard() {
         <div class="kpi-card">
           <div class="kpi-label">Total Revenue</div>
           <div class="kpi-value">${fmtINR(os.total_revenue)}</div>
-          <span class="badge badge-blue">${os.pending_orders + os.preparing_orders} Active Orders</span>
+          <span class="badge badge-blue">Avg Order: ${fmtINR(os.avg_order_value)}</span>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Registered Customers</div>
+          <div class="kpi-value">${data.customerCount || 0}</div>
+          <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('customers')">View CRM</button>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Customer Care Tickets</div>
+          <div class="kpi-value" style="color:${data.openTicketsCount ? 'var(--amber-500)' : 'var(--green-700)'};">${data.openTicketsCount || 0} Open</div>
+          <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('support')">Open Support Desk</button>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Active Products</div>
@@ -392,6 +428,43 @@ async function renderDashboard() {
           <div class="kpi-label">Low Stock Alerts</div>
           <div class="kpi-value" style="color:${data.lowStockAlerts.length ? 'var(--red-600)' : 'var(--green-700)'};">${data.lowStockAlerts.length}</div>
           <button class="btn btn-outline-green btn-sm" style="margin-top:6px;" onclick="navigateTo('scanner')">Open Barcode Scanner</button>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:20px;">
+        <div class="panel">
+          <div class="panel-header"><h3 class="panel-title">Payment Method Breakdown</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('payments')">QR Settings</button></div>
+          ${(data.paymentBreakdown || []).length === 0 ? '<p style="color:var(--slate-500);">No orders yet.</p>' : (data.paymentBreakdown || []).map((pb) => {
+            const pct = os.total_revenue > 0 ? Math.round((pb.amount / os.total_revenue) * 100) : 0;
+            return `
+              <div style="margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; font-size:0.84rem; margin-bottom:4px;">
+                  <strong>${pb.method} (${pb.count})</strong>
+                  <span>${fmtINR(pb.amount)} (${pct}%)</span>
+                </div>
+                <div style="height:8px; background:var(--slate-100); border-radius:999px; overflow:hidden;">
+                  <div style="height:100%; width:${pct}%; background:var(--green-600);"></div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="panel">
+          <div class="panel-header"><h3 class="panel-title">Top Selling Products</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('products')">Catalog</button></div>
+          <table>
+            <thead><tr><th>Product</th><th>Price</th><th>Sold</th><th>Stock</th></tr></thead>
+            <tbody>
+              ${(data.topProducts || []).map((tp) => `
+                <tr>
+                  <td><strong>${tp.name}</strong></td>
+                  <td>${fmtINR(tp.selling_price)}</td>
+                  <td><span class="badge badge-green">${tp.sold_quantity}</span></td>
+                  <td>${tp.available_stock}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -1740,6 +1813,230 @@ window.uploadAdminQr = async () => {
     const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
     document.getElementById('ps-qr-url').value = data.image_url;
     showToast('QR image uploaded! Click Save Payment QR Settings.');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+// ---------------- 6C. CUSTOMERS CRM ----------------
+async function renderCustomersSection() {
+  const el = document.getElementById('admin-content');
+  const data = await api('/api/admin/customers');
+  el.innerHTML = `
+    <div class="panel">
+      <h3 class="panel-title" style="margin-bottom:12px;">Registered Customers (${data.customers.length})</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Customer</th><th>Gmail</th><th>Mobile</th><th>Sign-In Methods</th><th>Orders</th><th>Total Spend</th><th>Status</th></tr></thead>
+          <tbody>
+            ${data.customers.length === 0 ? '<tr><td colspan="7">No registered customers yet.</td></tr>' : data.customers.map((c) => `
+              <tr>
+                <td><strong>${c.full_name}</strong></td>
+                <td>${c.email}</td>
+                <td>${c.mobile || '-'}</td>
+                <td>${JSON.parse(c.auth_providers || '[]').map((p) => `<span class="badge badge-blue">${p}</span>`).join(' ')}</td>
+                <td><strong>${c.order_count}</strong></td>
+                <td><strong>${fmtINR(c.total_spent)}</strong></td>
+                <td><span class="badge badge-${c.is_active ? 'green' : 'red'}">${c.is_active ? 'Active' : 'Disabled'}</span></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+// ---------------- 6D. CUSTOMER CARE & SUPPORT DESK ----------------
+async function renderSupportSection() {
+  const el = document.getElementById('admin-content');
+  const data = await api('/api/admin/support-tickets');
+  el.innerHTML = `
+    <div class="panel">
+      <h3 class="panel-title" style="margin-bottom:12px;">Customer Care Tickets (${data.tickets.length})</h3>
+      ${data.tickets.length === 0 ? '<p style="color:var(--slate-500);">No customer support tickets yet.</p>' : data.tickets.map((t) => `
+        <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px; background:#fff;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+            <div><strong>#${t.id} • ${t.subject}</strong> <span style="font-size:0.8rem; color:var(--slate-500);">by ${t.customer_name} (${t.customer_email}${t.customer_phone ? ', ' + t.customer_phone : ''})</span></div>
+            <span class="badge badge-${t.status === 'resolved' ? 'green' : t.status === 'in_progress' ? 'blue' : 'amber'}">${t.status.replace('_', ' ')}</span>
+          </div>
+          <p style="font-size:0.88rem; color:var(--slate-700); margin-bottom:10px;">${t.message}</p>
+          ${t.admin_reply ? `<div style="background:var(--green-50); padding:8px 12px; border-radius:6px; font-size:0.82rem; margin-bottom:10px;"><strong>Previous Reply:</strong> ${t.admin_reply}</div>` : ''}
+          ${can('orders:manage') ? `
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="text" id="reply-${t.id}" placeholder="Write reply to customer..." style="flex:1; min-width:200px; padding:7px 10px; border:1px solid var(--slate-300); border-radius:6px;" />
+              <select id="tstatus-${t.id}" style="padding:7px 10px; border:1px solid var(--slate-300); border-radius:6px;">
+                <option value="open" ${t.status === 'open' ? 'selected' : ''}>Open</option>
+                <option value="in_progress" ${t.status === 'in_progress' ? 'selected' : ''}>In Progress</option>
+                <option value="resolved" ${t.status === 'resolved' ? 'selected' : ''}>Resolved</option>
+              </select>
+              <button class="btn btn-primary btn-sm" onclick="replySupportTicket(${t.id})">Send Reply</button>
+            </div>
+          ` : ''}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+window.replySupportTicket = async (id) => {
+  const reply = document.getElementById(`reply-${id}`).value.trim();
+  const status = document.getElementById(`tstatus-${id}`).value;
+  try {
+    await api(`/api/admin/support-tickets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, admin_reply: reply || undefined }),
+    });
+    showToast('Customer Care reply sent & customer notified!');
+    renderSupportSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+// ---------------- 6E. COUPONS & OFFERS ----------------
+async function renderCouponsSection() {
+  const el = document.getElementById('admin-content');
+  const data = await api('/api/admin/coupons');
+  el.innerHTML = `
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:20px;">
+      <div class="panel">
+        <h3 class="panel-title" style="margin-bottom:12px;">Create Promo Coupon</h3>
+        <form id="coupon-create-form" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="form-field"><label>Coupon Code *</label><input type="text" id="cp-code" required placeholder="e.g. SAVE100" /></div>
+          <div class="form-field"><label>Title *</label><input type="text" id="cp-title" required placeholder="e.g. ₹100 Off Weekend Deal" /></div>
+          <div class="form-field"><label>Description</label><input type="text" id="cp-desc" placeholder="Valid on orders above ₹799" /></div>
+          <div class="form-grid">
+            <div class="form-field"><label>Type</label>
+              <select id="cp-type"><option value="amount">Flat ₹ Off</option><option value="percentage">% Off</option></select>
+            </div>
+            <div class="form-field"><label>Value *</label><input type="number" id="cp-val" required min="1" value="50" /></div>
+            <div class="form-field"><label>Min Order (₹)</label><input type="number" id="cp-min" min="0" value="499" /></div>
+          </div>
+          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Create Coupon</button>
+        </form>
+      </div>
+
+      <div class="panel">
+        <h3 class="panel-title" style="margin-bottom:12px;">Active &amp; Past Coupons (${data.coupons.length})</h3>
+        <table>
+          <thead><tr><th>Code</th><th>Offer</th><th>Min Order</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            ${data.coupons.map((c) => `
+              <tr>
+                <td><strong>${c.code}</strong></td>
+                <td>${c.title} (${c.discount_type === 'percentage' ? c.discount_value + '%' : fmtINR(c.discount_value)})</td>
+                <td>${fmtINR(c.min_order)}</td>
+                <td><span class="badge badge-${c.is_active ? 'green' : 'slate'}">${c.is_active ? 'Active' : 'Paused'}</span></td>
+                <td><button class="btn btn-secondary btn-sm" onclick="toggleCoupon(${c.id})">${c.is_active ? 'Pause' : 'Enable'}</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('coupon-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/admin/coupons', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: document.getElementById('cp-code').value,
+          title: document.getElementById('cp-title').value,
+          description: document.getElementById('cp-desc').value,
+          discount_type: document.getElementById('cp-type').value,
+          discount_value: document.getElementById('cp-val').value,
+          min_order: document.getElementById('cp-min').value,
+        }),
+      });
+      showToast('Coupon created!');
+      renderCouponsSection();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+window.toggleCoupon = async (id) => {
+  await api(`/api/admin/coupons/${id}/toggle`, { method: 'PATCH' });
+  renderCouponsSection();
+};
+
+// ---------------- 6F. BRAND, LOGO & CUSTOMER CARE SETTINGS ----------------
+async function renderBrandSection() {
+  const el = document.getElementById('admin-content');
+  const data = await api('/api/admin/brand-settings');
+  const b = data.brand || {};
+
+  el.innerHTML = `
+    <div class="panel" style="max-width:720px;">
+      <h3 class="panel-title" style="margin-bottom:8px;">Brand, Logo &amp; Customer Care Settings</h3>
+      <p style="font-size:0.84rem; color:var(--slate-600); margin-bottom:16px;">
+        Upload your store logo and configure store branding &amp; Customer Care contact details. Changes appear live across the Customer Website and Admin Dashboard.
+      </p>
+      <form id="brand-settings-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="form-grid">
+          <div class="form-field"><label>Store Name *</label><input type="text" id="bs-name" value="${b.store_name || 'AKS MiniMart'}" required /></div>
+          <div class="form-field"><label>Tagline / Banner</label><input type="text" id="bs-tagline" value="${b.tagline || ''}" placeholder="10–20 Min Fresh Delivery" /></div>
+        </div>
+        <div class="form-field">
+          <label>Store Logo Image</label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="text" id="bs-logo-url" value="${b.logo_url || ''}" placeholder="Upload logo or paste image URL" style="flex:1;" />
+            <input type="file" id="bs-logo-file" accept="image/*" style="font-size:0.8rem;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="uploadBrandLogo()">Upload Logo</button>
+          </div>
+          ${b.logo_url ? `<img src="${b.logo_url}" style="width:64px; height:64px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px; padding:4px;" />` : ''}
+        </div>
+
+        <h4 style="font-size:0.92rem; font-weight:700; color:var(--green-800); margin-top:6px;">Customer Care Details (Shown on Website)</h4>
+        <div class="form-grid">
+          <div class="form-field"><label>Customer Care Phone</label><input type="text" id="bs-phone" value="${b.support_phone || ''}" /></div>
+          <div class="form-field"><label>Customer Care Email</label><input type="email" id="bs-email" value="${b.support_email || ''}" /></div>
+          <div class="form-field"><label>Support Hours</label><input type="text" id="bs-hours" value="${b.support_hours || ''}" /></div>
+          <div class="form-field"><label>Delivery ETA Text</label><input type="text" id="bs-eta" value="${b.delivery_eta_text || ''}" /></div>
+        </div>
+
+        <button type="submit" class="btn btn-primary">Save Brand &amp; Customer Care Settings</button>
+      </form>
+    </div>
+  `;
+
+  document.getElementById('brand-settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/admin/brand-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          store_name: document.getElementById('bs-name').value,
+          tagline: document.getElementById('bs-tagline').value,
+          logo_url: document.getElementById('bs-logo-url').value,
+          support_phone: document.getElementById('bs-phone').value,
+          support_email: document.getElementById('bs-email').value,
+          support_hours: document.getElementById('bs-hours').value,
+          delivery_eta_text: document.getElementById('bs-eta').value,
+        }),
+      });
+      applyAdminBrand(res.brand);
+      showToast('Brand Logo & Customer Care settings saved and synced!');
+      renderBrandSection();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+}
+
+window.uploadBrandLogo = async () => {
+  const fileInput = document.getElementById('bs-logo-file');
+  if (!fileInput.files?.[0]) return showToast('Select a logo image first.', 'warning');
+  const fd = new FormData();
+  fd.append('image', fileInput.files[0]);
+  try {
+    const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
+    document.getElementById('bs-logo-url').value = data.image_url;
+    showToast('Logo uploaded! Click Save Brand & Customer Care Settings.');
   } catch (err) {
     showToast(err.message, 'error');
   }

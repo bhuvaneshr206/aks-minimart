@@ -642,7 +642,53 @@ function connectSSE() {
   });
 }
 
+let storeBrandSettings = {
+  store_name: 'AKS MiniMart',
+  tagline: '10–20 Min Fresh Delivery',
+  logo_url: '',
+  support_phone: '+91 98400 00000',
+  support_email: 'support@aksminimart.in',
+  support_hours: 'Daily 7:00 AM – 10:00 PM',
+};
+
+async function loadBrandSettings() {
+  try {
+    const res = await fetch('/api/public/brand-settings');
+    const data = await res.json();
+    if (data.brand_settings) {
+      storeBrandSettings = data.brand_settings;
+      const b = storeBrandSettings;
+      const nameEl = document.getElementById('store-brand-name');
+      const etaEl = document.getElementById('store-brand-eta');
+      const markEl = document.getElementById('store-brand-mark');
+      const imgEl = document.getElementById('store-brand-logo-img');
+      if (nameEl && b.store_name) nameEl.textContent = b.store_name;
+      if (etaEl && (b.delivery_eta_text || b.tagline)) etaEl.textContent = b.delivery_eta_text || b.tagline;
+      if (b.logo_url && imgEl && markEl) {
+        imgEl.src = b.logo_url;
+        imgEl.style.display = 'block';
+        markEl.style.display = 'none';
+      }
+    }
+  } catch (_) {}
+}
+
+window.openCustomerCareModal = () => {
+  const b = storeBrandSettings;
+  document.getElementById('care-modal-body').innerHTML = `
+    <div style="background:var(--green-50); padding:12px; border-radius:8px; border:1px solid var(--green-100);">
+      <div><strong>📞 Phone:</strong> ${b.support_phone || '-'}</div>
+      <div style="margin-top:6px;"><strong>✉️ Email:</strong> ${b.support_email || '-'}</div>
+      <div style="margin-top:6px;"><strong>🕒 Hours:</strong> ${b.support_hours || '-'}</div>
+    </div>
+    <p style="font-size:0.84rem; color:var(--slate-600);">Need help with an order, refund, or delivery? Submit a support ticket in your Customer Account.</p>
+    <a href="/account?view=dashboard" class="btn btn-primary" style="width:100%;">Open Support Ticket in My Account →</a>
+  `;
+  document.getElementById('care-modal-overlay').classList.add('open');
+};
+
 (async function init() {
+  await loadBrandSettings();
   await refreshCustomerHeader();
   await loadServiceAreas();
   await loadCategories();
