@@ -493,4 +493,24 @@ router.patch('/admin/users/:id', authenticateAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+router.delete('/admin/users/:id', authenticateAdmin, (req, res) => {
+  if (req.admin.role !== 'super_admin') {
+    return res.status(403).json({ error: 'Only Super Admin can remove admin or staff accounts.' });
+  }
+  const target = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(req.params.id);
+  if (!target) return res.status(404).json({ error: 'Admin user not found.' });
+  if (target.id === req.admin.id) {
+    return res.status(400).json({ error: 'You cannot remove your own currently signed-in account.' });
+  }
+  if (target.role === 'super_admin') {
+    const remaining = db.prepare("SELECT COUNT(*) as cnt FROM admin_users WHERE role = 'super_admin' AND is_active = 1 AND id != ?").get(target.id);
+    if (!remaining || remaining.cnt < 1) {
+      return res.status(400).json({ error: 'Cannot remove the last active Super Admin.' });
+    }
+  }
+  db.prepare('DELETE FROM admin_users WHERE id = ?').run(target.id);
+  logAudit(req.admin, 'delete_staff_user', 'admin_user', target.id, { username: target.username, role: target.role }, null, req);
+  res.json({ ok: true });
+});
+
 module.exports = router;

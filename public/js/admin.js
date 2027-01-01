@@ -1899,12 +1899,27 @@ async function renderCustomersSection() {
 // ---------------- 6D. CUSTOMER CARE & SUPPORT DESK ----------------
 async function renderSupportSection() {
   const el = document.getElementById('admin-content');
-  const data = await api('/api/admin/support-tickets');
+  const [data, brandData] = await Promise.all([
+    api('/api/admin/support-tickets'),
+    api('/api/admin/brand-settings').catch(() => ({ brand: {} })),
+  ]);
+  const b = brandData.brand || {};
   el.innerHTML = `
+    <div class="panel" style="margin-bottom:18px;">
+      <h3 class="panel-title" style="margin-bottom:6px;">Customer Care Contact Details (Shown on Customer Website &amp; Account)</h3>
+      <p style="font-size:0.82rem; color:var(--slate-600); margin-bottom:12px;">Enter your real Customer Care phone number, Gmail address, and support hours. Changes appear immediately for customers.</p>
+      <form id="support-contact-form" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; align-items:end;">
+        <div class="form-field"><label>Customer Care Phone</label><input type="text" id="sc-phone" value="${b.support_phone || ''}" placeholder="+91 98765 43210" /></div>
+        <div class="form-field"><label>Customer Care Gmail</label><input type="email" id="sc-email" value="${b.support_email || ''}" placeholder="yourstore@gmail.com" /></div>
+        <div class="form-field"><label>Support Hours</label><input type="text" id="sc-hours" value="${b.support_hours || 'Daily 7:00 AM – 10:00 PM'}" /></div>
+        <button type="submit" class="btn btn-primary" style="height:40px;">Save Support Contact</button>
+      </form>
+    </div>
+
     <div class="panel">
       <h3 class="panel-title" style="margin-bottom:12px;">Customer Care Tickets (${data.tickets.length})</h3>
       ${data.tickets.length === 0 ? '<p style="color:var(--slate-500);">No customer support tickets yet.</p>' : data.tickets.map((t) => `
-        <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px; background:#fff;">
+        <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px; background:var(--white);">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
             <div><strong>#${t.id} • ${t.subject}</strong> <span style="font-size:0.8rem; color:var(--slate-500);">by ${t.customer_name} (${t.customer_email}${t.customer_phone ? ', ' + t.customer_phone : ''})</span></div>
             <span class="badge badge-${t.status === 'resolved' ? 'green' : t.status === 'in_progress' ? 'blue' : 'amber'}">${t.status.replace('_', ' ')}</span>
@@ -1926,6 +1941,28 @@ async function renderSupportSection() {
       `).join('')}
     </div>
   `;
+
+  document.getElementById('support-contact-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await api('/api/admin/brand-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          store_name: b.store_name || 'AKS MiniMart',
+          tagline: b.tagline || '10–20 Min Fresh Delivery',
+          logo_url: b.logo_url || '',
+          delivery_eta_text: b.delivery_eta_text || 'Delivered in 15–20 mins',
+          support_phone: document.getElementById('sc-phone').value.trim(),
+          support_email: document.getElementById('sc-email').value.trim(),
+          support_hours: document.getElementById('sc-hours').value.trim(),
+        }),
+      });
+      applyAdminBrand(res.brand);
+      showToast('Customer Care contact saved and synced!');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
 }
 
 window.replySupportTicket = async (id) => {
@@ -2136,7 +2173,10 @@ async function renderStaffSection() {
                   <td><span class="badge badge-${u.is_active ? 'green' : 'red'}">${u.is_active ? 'Active' : 'Disabled'}</span></td>
                   <td>
                     ${u.id !== adminState.user.id ? `
-                      <button class="btn btn-secondary btn-sm" onclick="toggleStaffActive(${u.id}, ${!u.is_active})">${u.is_active ? 'Disable' : 'Enable'}</button>
+                      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn btn-secondary btn-sm" onclick="toggleStaffActive(${u.id}, ${!u.is_active})">${u.is_active ? 'Disable' : 'Enable'}</button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteAdminUser(${u.id}, '${String(u.username).replace(/'/g, '')}')">🗑️ Remove</button>
+                      </div>
                     ` : '<small>Current</small>'}
                   </td>
                 </tr>
@@ -2174,6 +2214,17 @@ window.toggleStaffActive = async (id, nextActive) => {
   await api(`/api/auth/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active: nextActive }) });
   showToast('Staff account updated.');
   renderStaffSection();
+};
+
+window.deleteAdminUser = async (id, username) => {
+  if (!confirm(`Permanently remove admin/staff user "${username}"?`)) return;
+  try {
+    await api(`/api/auth/admin/users/${id}`, { method: 'DELETE' });
+    showToast(`Removed user "${username}".`);
+    renderStaffSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
 };
 
 // ---------------- 8. AUDIT LOGS ----------------
