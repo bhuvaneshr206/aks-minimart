@@ -523,11 +523,17 @@ function initDeliveryMap() {
   if (!deliveryMap) {
     const startLat = state.pinnedLat || 11.0168;
     const startLng = state.pinnedLng || 76.9558;
-    deliveryMap = L.map('delivery-map').setView([startLat, startLng], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    deliveryMap = L.map('delivery-map').setView([startLat, startLng], 13);
+    const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
-    }).addTo(deliveryMap);
+    });
+    const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: '&copy; Esri Satellite',
+      maxZoom: 19,
+    });
+    streetLayer.addTo(deliveryMap);
+    L.control.layers({ 'Street Map': streetLayer, 'Satellite': satelliteLayer }, null, { position: 'topright' }).addTo(deliveryMap);
 
     deliveryMap.on('click', (e) => {
       setMapPin(e.latlng.lat, e.latlng.lng);
@@ -540,47 +546,37 @@ function initDeliveryMap() {
     if (deliveryMap) deliveryMap.invalidateSize();
   }, 450);
 
-  // Auto-detect GPS once when checkout opens if Location is enabled
+  // Auto-detect exact GPS once when checkout opens if Location is enabled
   if (!autoGpsTried && !state.pinnedLat && navigator.geolocation) {
     autoGpsTried = true;
     navigator.geolocation.getCurrentPosition(
       (pos) => setMapPin(pos.coords.latitude, pos.coords.longitude),
       () => {},
-      { enableHighAccuracy: true, timeout: 6000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
   }
 }
 
-window.useCurrentGpsLocation = async () => {
+window.useCurrentGpsLocation = () => {
   const coordsEl = document.getElementById('map-pin-coords');
-  if (coordsEl) coordsEl.textContent = 'Detecting your GPS location...';
-
-  const fallbackIpLocation = async () => {
-    try {
-      const r = await fetch('https://ipapi.co/json/');
-      if (r.ok) {
-        const ip = await r.json();
-        if (ip.latitude && ip.longitude) {
-          await setMapPin(ip.latitude, ip.longitude);
-          showToast('Pinned approximate area! Drag 📍 pin or enter Pin Code for exact Village/Post.', 'warning');
-          return;
-        }
-      }
-    } catch (_) {}
-    if (coordsEl) coordsEl.textContent = 'Tap on map or enter 6-digit Pin Code to auto-fill Village & Post 📍';
-    showToast('Please turn ON Location permission, or enter Pin Code / tap map.', 'warning');
-  };
-
   if (!navigator.geolocation) {
-    return fallbackIpLocation();
+    if (coordsEl) coordsEl.textContent = 'GPS not supported. Enter 6-digit Pin Code or tap the map 📍';
+    return showToast('GPS is not supported on this device. Enter Pin Code or tap the map.', 'warning');
   }
+  if (coordsEl) coordsEl.textContent = 'Getting your exact GPS location... (please Allow Location if asked)';
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       setMapPin(pos.coords.latitude, pos.coords.longitude);
-      showToast('Location ON: GPS pinned & Village/Post/Pin Code filled!');
+      showToast('Exact GPS location pinned & address auto-filled!');
     },
-    () => fallbackIpLocation(),
-    { enableHighAccuracy: true, timeout: 7000 }
+    (err) => {
+      const msg = err && err.code === 1
+        ? 'Location permission is blocked. Tap the 🔒 icon in address bar → Allow Location, or enter Pin Code.'
+        : 'Could not lock GPS signal. Try again outdoors, enter Pin Code, or tap your area on the map.';
+      if (coordsEl) coordsEl.textContent = msg;
+      showToast(msg, 'warning');
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
   );
 };
 

@@ -694,41 +694,42 @@ function initAccAddressMap() {
     accMap = null;
     accMarker = null;
   }
-  accMap = L.map('acc-address-map').setView([11.0168, 76.9558], 12);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  accMap = L.map('acc-address-map').setView([11.0168, 76.9558], 13);
+  const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenStreetMap',
     maxZoom: 19,
-  }).addTo(accMap);
+  });
+  const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    attribution: '&copy; Esri Satellite',
+    maxZoom: 19,
+  });
+  streetLayer.addTo(accMap);
+  L.control.layers({ 'Street Map': streetLayer, 'Satellite': satelliteLayer }, null, { position: 'topright' }).addTo(accMap);
+
   accMap.on('click', (e) => setAccMapPin(e.latlng.lat, e.latlng.lng));
   setTimeout(() => { if (accMap) accMap.invalidateSize(); }, 200);
 }
 
-window.useAccGpsLocation = async () => {
+window.useAccGpsLocation = () => {
   const coordsEl = document.getElementById('acc-map-coords');
-  if (coordsEl) coordsEl.textContent = 'Detecting your GPS location...';
-  const fallbackIp = async () => {
-    try {
-      const r = await fetch('https://ipapi.co/json/');
-      if (r.ok) {
-        const ip = await r.json();
-        if (ip.latitude && ip.longitude) {
-          await setAccMapPin(ip.latitude, ip.longitude);
-          showToast('Pinned approximate area! Drag 📍 pin or enter Pin Code for exact Village/Post.', 'warning');
-          return;
-        }
-      }
-    } catch (_) {}
-    if (coordsEl) coordsEl.textContent = 'Tap on map or enter 6-digit Pin Code to auto-fill address 📍';
-    showToast('Please turn ON Location permission, or enter Pin Code / tap map.', 'warning');
-  };
-  if (!navigator.geolocation) return fallbackIp();
+  if (!navigator.geolocation) {
+    if (coordsEl) coordsEl.textContent = 'GPS not supported. Enter 6-digit Pin Code or tap the map 📍';
+    return showToast('GPS is not supported on this device. Enter Pin Code or tap the map.', 'warning');
+  }
+  if (coordsEl) coordsEl.textContent = 'Getting your exact GPS location... (please Allow Location if asked)';
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       setAccMapPin(pos.coords.latitude, pos.coords.longitude);
-      showToast('Location ON: GPS pinned & address auto-filled!');
+      showToast('Exact GPS location pinned & address auto-filled!');
     },
-    () => fallbackIp(),
-    { enableHighAccuracy: true, timeout: 7000 }
+    (err) => {
+      const msg = err && err.code === 1
+        ? 'Location permission is blocked. Tap the 🔒 icon in address bar → Allow Location, or enter Pin Code.'
+        : 'Could not lock GPS signal. Try again outdoors, enter Pin Code, or tap your area on the map.';
+      if (coordsEl) coordsEl.textContent = msg;
+      showToast(msg, 'warning');
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
   );
 };
 
