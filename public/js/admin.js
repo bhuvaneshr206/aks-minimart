@@ -73,6 +73,7 @@ window.togglePwVisibility = (inputId, btn) => {
 
 window.requestSetupOtp = async () => {
   const email = document.getElementById('setup-email').value.trim();
+  const setup_secret = document.getElementById('setup-secret')?.value || '';
   const errEl = document.getElementById('setup-error');
   const infoEl = document.getElementById('setup-otp-info');
   errEl.style.display = 'none';
@@ -80,7 +81,7 @@ window.requestSetupOtp = async () => {
     const res = await fetch('/api/auth/setup/request-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, setup_secret }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to send OTP');
@@ -104,6 +105,7 @@ document.getElementById('setup-form').addEventListener('submit', async (e) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        setup_secret: document.getElementById('setup-secret')?.value || '',
         email: document.getElementById('setup-email').value.trim(),
         otp: document.getElementById('setup-otp').value.trim(),
         full_name: document.getElementById('setup-fullname').value.trim(),

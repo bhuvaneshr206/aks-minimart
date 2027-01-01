@@ -24,7 +24,16 @@
         Enter your official AKS MiniMart Gmail address, verify ownership via Email OTP, and create your private Super Admin credentials. Never use your Gmail password as your admin password.
       </div>
 
+      <div id="setup-locked-box" style="display:none; background:#fef2f2; border:1px solid #fecaca; padding:14px; border-radius:8px; font-size:0.85rem; color:#991b1b; margin-bottom:14px;">
+        <strong>Public Admin Setup Disabled:</strong> To prevent unauthorized users from creating an admin account, set <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code> in your <strong>Vercel Environment Variables</strong> and redeploy, then sign in on the Admin Login page.
+        <div style="margin-top:10px;"><button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('setup-view').style.display='none'; document.getElementById('login-view').style.display='flex';">Go to Admin Login →</button></div>
+      </div>
+
       <form id="setup-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="form-field" id="setup-secret-wrap" style="display:none;">
+          <label>Admin Setup Secret *</label>
+          <input type="password" id="setup-secret" placeholder="Enter ADMIN_SETUP_SECRET from Vercel" />
+        </div>
         <div class="form-field">
           <label>Official AKS MiniMart Gmail Address *</label>
           <div style="display:flex; gap:8px;">

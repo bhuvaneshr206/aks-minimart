@@ -1,3 +1,4 @@
+const bcrypt = require('bcryptjs');
 const { db, initSchema } = require('./schema');
 
 function slugify(text) {
@@ -10,6 +11,20 @@ function slugify(text) {
 
 function seedDatabase() {
   initSchema();
+
+  // Bootstrap Super Admin from Environment Variables (persists across Vercel serverless cold starts)
+  if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
+    const uname = String(process.env.ADMIN_USERNAME).trim();
+    const existing = db.prepare('SELECT id FROM admin_users WHERE username = ?').get(uname);
+    if (!existing) {
+      const hash = bcrypt.hashSync(String(process.env.ADMIN_PASSWORD), 12);
+      const ownerEmail = process.env.OWNER_ADMIN_EMAIL ? String(process.env.OWNER_ADMIN_EMAIL).trim().toLowerCase() : null;
+      db.prepare(`
+        INSERT INTO admin_users (username, email, email_verified, password_hash, full_name, role, permissions, two_factor_enabled, token_version)
+        VALUES (?, ?, ?, ?, 'Super Admin', 'super_admin', '["all"]', 0, 1)
+      `).run(uname, ownerEmail, ownerEmail ? 1 : 0, hash);
+    }
+  }
 
   // Seed coupons if empty
   const couponCount = db.prepare('SELECT COUNT(*) as count FROM coupons').get().count;

@@ -81,21 +81,48 @@ function signAdminToken(user) {
   );
 }
 
+const loginAttempts = new Map();
+
+function isProdEnv() {
+  return Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+}
+
 // Public setup status (never exposes secrets)
 router.get('/setup-status', (req, res) => {
+  const needsSetup = !hasSuperAdmin();
+  const hasSecretGate = Boolean(process.env.ADMIN_SETUP_SECRET && process.env.OWNER_ADMIN_EMAIL);
+  const setupLocked = needsSetup && isProdEnv() && !hasSecretGate;
+
   res.json({
-    needs_setup: !hasSuperAdmin(),
+    needs_setup: needsSetup,
+    setup_locked: setupLocked,
+    requires_setup_secret: needsSetup && (isProdEnv() || Boolean(process.env.ADMIN_SETUP_SECRET)),
     google_client_id: process.env.GOOGLE_CLIENT_ID || null,
     email_delivery_configured: isEmailConfigured(),
   });
 });
 
-// 1. Initial Super Admin Setup: Request Email OTP
+// 1. Initial Super Admin Setup: Request Email OTP (Locked in production unless OWNER_ADMIN_EMAIL + ADMIN_SETUP_SECRET match)
 router.post('/setup/request-otp', async (req, res) => {
   if (hasSuperAdmin()) {
     return res.status(403).json({ error: 'Super Admin account already exists. Public setup is permanently disabled.' });
   }
-  const { email } = req.body || {};
+  const { email, setup_secret } = req.body || {};
+
+  if (isProdEnv() && (!process.env.ADMIN_SETUP_SECRET || !process.env.OWNER_ADMIN_EMAIL)) {
+    return res.status(403).json({
+      error: 'Public Super Admin registration is disabled. Set ADMIN_USERNAME and ADMIN_PASSWORD in Vercel Environment Variables.',
+    });
+  }
+
+  if (process.env.ADMIN_SETUP_SECRET && setup_secret !== process.env.ADMIN_SETUP_SECRET) {
+    return res.status(403).json({ error: 'Invalid Admin Setup Secret.' });
+  }
+
+  if (process.env.OWNER_ADMIN_EMAIL && normalizeEmail(email) !== normalizeEmail(process.env.OWNER_ADMIN_EMAIL)) {
+    return res.status(403).json({ error: 'Only the configured OWNER_ADMIN_EMAIL can initialize Super Admin.' });
+  }
+
   if (!isValidGmail(email)) {
     return res.status(400).json({ error: 'Please enter a valid official AKS MiniMart Gmail address (@gmail.com).' });
   }
@@ -110,9 +137,9 @@ router.post('/setup/request-otp', async (req, res) => {
     });
     res.json({
       ok: true,
-      message: mailRes.delivered === 'smtp' ? 'Verification OTP sent to your Gmail address.' : 'Verification OTP generated (SMTP not configured — use preview link or code below).',
-      ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
-      ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
+      message: mailRes.delivered === 'smtp' ? 'Verification OTP sent to your Gmail address.' : 'Verification OTP generated.',
+      ...(!isProdEnv() && mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+      ...(!isProdEnv() && mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
     });
   } catch (err) {
     res.status(429).json({ error: err.message });
@@ -124,7 +151,17 @@ router.post('/setup/complete', (req, res) => {
   if (hasSuperAdmin()) {
     return res.status(403).json({ error: 'Super Admin account already exists. Public setup is permanently disabled.' });
   }
-  const { email, otp, full_name, username, password, two_factor_method = 'totp' } = req.body || {};
+  const { email, otp, setup_secret, full_name, username, password, two_factor_method = 'totp' } = req.body || {};
+
+  if (isProdEnv() && (!process.env.ADMIN_SETUP_SECRET || !process.env.OWNER_ADMIN_EMAIL)) {
+    return res.status(403).json({ error: 'Public Super Admin registration is disabled in production.' });
+  }
+  if (process.env.ADMIN_SETUP_SECRET && setup_secret !== process.env.ADMIN_SETUP_SECRET) {
+    return res.status(403).json({ error: 'Invalid Admin Setup Secret.' });
+  }
+  if (process.env.OWNER_ADMIN_EMAIL && normalizeEmail(email) !== normalizeEmail(process.env.OWNER_ADMIN_EMAIL)) {
+    return res.status(403).json({ error: 'Unauthorized email for Super Admin setup.' });
+  }
 
   if (!isValidGmail(email)) {
     return res.status(400).json({ error: 'Valid Gmail address is required.' });
@@ -184,7 +221,7 @@ router.post('/setup/complete', (req, res) => {
   }
 });
 
-// 3. Admin Login (Step 1: Username/Email + Password)
+// 3. Admin Login (Step 1: Username + Password with brute-force lockout)
 router.post('/login', async (req, res) => {
   const { username, password } = req.body || {};
   if (!username || !password) {
@@ -192,15 +229,24 @@ router.post('/login', async (req, res) => {
   }
 
   const identifier = String(username).trim();
-  const user = db.prepare('SELECT * FROM admin_users WHERE username = ? OR email = ?').get(identifier, normalizeEmail(identifier));
-  if (!user || !user.is_active) {
-    return res.status(401).json({ error: 'Invalid credentials or inactive account.' });
+  const attemptKey = `${req.ip}:${identifier.toLowerCase()}`;
+  const rec = loginAttempts.get(attemptKey);
+  if (rec && rec.lockedUntil > Date.now()) {
+    const mins = Math.ceil((rec.lockedUntil - Date.now()) / 60000);
+    return res.status(429).json({ error: `Too many failed login attempts. Try again in ${mins} minute(s).` });
   }
 
-  const valid = bcrypt.compareSync(String(password), user.password_hash);
-  if (!valid) {
-    return res.status(401).json({ error: 'Invalid credentials.' });
+  const user = db.prepare('SELECT * FROM admin_users WHERE username = ?').get(identifier);
+  if (!user || !user.is_active || !bcrypt.compareSync(String(password), user.password_hash)) {
+    const count = (rec ? rec.count : 0) + 1;
+    loginAttempts.set(attemptKey, {
+      count,
+      lockedUntil: count >= 5 ? Date.now() + 15 * 60 * 1000 : 0,
+    });
+    return res.status(401).json({ error: 'Invalid admin username or password.' });
   }
+
+  loginAttempts.delete(attemptKey);
 
   // If 2FA is enabled, issue a short-lived 2FA challenge instead of full session token
   if (user.two_factor_enabled) {
