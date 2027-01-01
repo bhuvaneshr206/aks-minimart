@@ -2,7 +2,23 @@ const nodemailer = require('nodemailer');
 
 const devOutbox = [];
 
+function isEmailConfigured() {
+  return Boolean(
+    (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) ||
+    (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS)
+  );
+}
+
 function getTransporter() {
+  if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
+    return nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user: process.env.GMAIL_USER.trim(),
+        pass: process.env.GMAIL_APP_PASSWORD.replace(/\s+/g, ''),
+      },
+    });
+  }
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     return nodemailer.createTransport({
       host: process.env.SMTP_HOST,
@@ -31,8 +47,9 @@ async function sendOtpEmail({ to, subject, otp, purposeLabel }) {
 
   const transporter = getTransporter();
   if (transporter) {
+    const fromAddr = process.env.SMTP_FROM || process.env.GMAIL_USER || process.env.SMTP_USER;
     await transporter.sendMail({
-      from: process.env.SMTP_FROM || `"AKS MiniMart" <${process.env.SMTP_USER}>`,
+      from: `"AKS MiniMart" <${fromAddr}>`,
       to,
       subject,
       html,
@@ -40,7 +57,7 @@ async function sendOtpEmail({ to, subject, otp, purposeLabel }) {
     return { delivered: 'smtp' };
   }
 
-  // Local dev fallback (when no SMTP credentials are configured)
+  // Local dev fallback (when no Gmail/SMTP credentials are configured)
   devOutbox.unshift({
     to,
     subject,
@@ -50,11 +67,14 @@ async function sendOtpEmail({ to, subject, otp, purposeLabel }) {
   });
   if (devOutbox.length > 30) devOutbox.pop();
   console.log(`[AKS Mailer Dev] To: ${to} | Subject: ${subject} | OTP: ${otp}`);
-  return { delivered: 'dev_outbox', dev_otp: process.env.NODE_ENV === 'production' ? undefined : otp };
+  return {
+    delivered: 'dev_outbox',
+    dev_otp: process.env.NODE_ENV === 'production' ? undefined : otp,
+  };
 }
 
 function getDevOutbox() {
   return process.env.NODE_ENV === 'production' ? [] : devOutbox;
 }
 
-module.exports = { sendOtpEmail, getDevOutbox };
+module.exports = { sendOtpEmail, getDevOutbox, isEmailConfigured };

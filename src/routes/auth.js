@@ -86,6 +86,7 @@ router.get('/setup-status', (req, res) => {
   res.json({
     needs_setup: !hasSuperAdmin(),
     google_client_id: process.env.GOOGLE_CLIENT_ID || null,
+    email_delivery_configured: isEmailConfigured(),
   });
 });
 
