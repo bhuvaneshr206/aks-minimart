@@ -108,7 +108,12 @@ router.post('/setup/request-otp', async (req, res) => {
       otp,
       purposeLabel: 'Initial Super Admin Account Setup',
     });
-    res.json({ ok: true, message: 'Verification OTP sent to your Gmail address.', ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}) });
+    res.json({
+      ok: true,
+      message: mailRes.delivered === 'smtp' ? 'Verification OTP sent to your Gmail address.' : 'Verification OTP generated (SMTP not configured — use preview link or code below).',
+      ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+      ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
+    });
   } catch (err) {
     res.status(429).json({ error: err.message });
   }

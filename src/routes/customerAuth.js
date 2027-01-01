@@ -191,8 +191,9 @@ router.post('/register/request-otp', async (req, res) => {
         ok: true,
         requires_account_link: true,
         purpose: 'customer_link_google',
-        message: 'This Gmail is already registered via Continue with Google. Enter the OTP sent to your Gmail to link password login to your existing profile.',
+        message: 'This Gmail is already registered via Continue with Google. Enter the OTP to link password login to your existing profile.',
         ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+        ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
       });
     } catch (err) {
       return res.status(429).json({ error: err.message });
@@ -220,8 +221,9 @@ router.post('/register/request-otp', async (req, res) => {
     res.json({
       ok: true,
       purpose: 'customer_register',
-      message: 'A 6-digit verification OTP has been sent to your Gmail address.',
+      message: mailRes.delivered === 'smtp' ? 'A 6-digit verification OTP has been sent to your Gmail address.' : 'Verification OTP generated.',
       ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+      ...(mailRes.preview_url ? { preview_url: mailRes.preview_url } : {}),
     });
   } catch (err) {
     res.status(429).json({ error: err.message });

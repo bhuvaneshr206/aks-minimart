@@ -139,7 +139,9 @@ document.getElementById('cust-register-form').addEventListener('submit', async (
 
     custState.pendingRegEmail = email;
     custState.pendingRegPurpose = data.purpose || 'customer_register';
-    document.getElementById('otp-msg').textContent = data.message + (data.dev_otp ? ` (Dev OTP: ${data.dev_otp})` : '');
+    document.getElementById('otp-msg').innerHTML = data.message +
+      (data.dev_otp ? ` <br/>OTP Code: <strong>${data.dev_otp}</strong>` : '') +
+      (data.preview_url ? ` • <a href="${data.preview_url}" target="_blank" style="color:var(--green-800); text-decoration:underline;">Open Email Preview</a>` : '');
     showAuthPanel('otp');
   } catch (err) {
     errEl.textContent = err.message;

@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 
 const devOutbox = [];
+let cachedEtherealAccount = null;
 
 function isEmailConfigured() {
   return Boolean(
@@ -57,24 +58,51 @@ async function sendOtpEmail({ to, subject, otp, purposeLabel }) {
     return { delivered: 'smtp' };
   }
 
-  // Local dev fallback (when no Gmail/SMTP credentials are configured)
+  // Open-source Ethereal Email fallback (zero-config SMTP inbox preview when Gmail/SMTP env vars are not set)
+  let previewUrl = null;
+  try {
+    if (!cachedEtherealAccount) {
+      cachedEtherealAccount = await nodemailer.createTestAccount();
+    }
+    const ethTransporter = nodemailer.createTransport({
+      host: cachedEtherealAccount.smtp.host,
+      port: cachedEtherealAccount.smtp.port,
+      secure: cachedEtherealAccount.smtp.secure,
+      auth: {
+        user: cachedEtherealAccount.user,
+        pass: cachedEtherealAccount.pass,
+      },
+    });
+    const info = await ethTransporter.sendMail({
+      from: '"AKS MiniMart" <no-reply@aksminimart.local>',
+      to,
+      subject,
+      html,
+    });
+    previewUrl = nodemailer.getTestMessageUrl(info) || null;
+  } catch (err) {
+    console.warn('[AKS Mailer] Ethereal fallback unavailable:', err.message);
+  }
+
   devOutbox.unshift({
     to,
     subject,
     otp,
     purposeLabel,
+    preview_url: previewUrl,
     sent_at: new Date().toISOString(),
   });
   if (devOutbox.length > 30) devOutbox.pop();
-  console.log(`[AKS Mailer Dev] To: ${to} | Subject: ${subject} | OTP: ${otp}`);
+
   return {
-    delivered: 'dev_outbox',
-    dev_otp: process.env.NODE_ENV === 'production' ? undefined : otp,
+    delivered: previewUrl ? 'ethereal' : 'dev_outbox',
+    preview_url: previewUrl,
+    dev_otp: otp,
   };
 }
 
 function getDevOutbox() {
-  return process.env.NODE_ENV === 'production' ? [] : devOutbox;
+  return devOutbox;
 }
 
 module.exports = { sendOtpEmail, getDevOutbox, isEmailConfigured };

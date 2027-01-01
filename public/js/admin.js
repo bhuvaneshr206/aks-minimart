@@ -84,8 +84,8 @@ window.requestSetupOtp = async () => {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Failed to send OTP');
-    infoEl.textContent = data.dev_otp
-      ? `OTP sent! (Dev Preview Code: ${data.dev_otp})`
+    infoEl.innerHTML = data.dev_otp
+      ? `OTP Code: <strong>${data.dev_otp}</strong>${data.preview_url ? ` • <a href="${data.preview_url}" target="_blank" style="color:var(--green-800); text-decoration:underline;">Open Email Preview</a>` : ''}`
       : 'Verification OTP sent to your Gmail address.';
     infoEl.style.display = 'block';
     showToast('Verification OTP sent!');
