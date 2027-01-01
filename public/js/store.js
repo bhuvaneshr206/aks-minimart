@@ -395,13 +395,14 @@ document.getElementById('search-input').addEventListener('input', (e) => {
 
 let deliveryMap = null;
 let deliveryMarker = null;
+let autoGpsTried = false;
 
-async function setMapPin(lat, lng) {
+async function setMapPin(lat, lng, extraPostInfo = null) {
   state.pinnedLat = Number(lat.toFixed(6));
   state.pinnedLng = Number(lng.toFixed(6));
   const coordsEl = document.getElementById('map-pin-coords');
   if (coordsEl) {
-    coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng} (Fetching address...)`;
+    coordsEl.textContent = `Pinned 📍 ${state.pinnedLat}, ${state.pinnedLng} (Fetching Village, Post & Pin Code...)`;
   }
   if (deliveryMap) {
     if (deliveryMarker) {
@@ -416,23 +417,103 @@ async function setMapPin(lat, lng) {
     deliveryMap.setView([lat, lng], 15);
   }
 
-  // Automatically fill Area & Full Delivery Address from pinned map coordinates
+  // Automatically fill Village, Post, Pin Code & Full Delivery Address
   try {
-    const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+    const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`);
     if (resp.ok) {
       const geo = await resp.json();
       const addr = geo.address || {};
-      const areaName = addr.suburb || addr.neighbourhood || addr.town || addr.city || addr.village || addr.state_district || 'Pinned Area';
+      const village = addr.village || addr.hamlet || addr.suburb || addr.neighbourhood || addr.locality || '';
+      const postTown = addr.town || addr.city || addr.municipality || addr.county || '';
+      const district = addr.state_district || '';
+      const stateName = addr.state || '';
+      const pinCode = (extraPostInfo && extraPostInfo.pincode) || addr.postcode || '';
+
+      const areaParts = [
+        (extraPostInfo && extraPostInfo.name) || village,
+        postTown && postTown !== village ? postTown : '',
+        pinCode ? `PIN ${pinCode}` : '',
+      ].filter(Boolean);
+      const areaLabel = areaParts.join(', ') || district || 'Pinned Location';
+
+      const roadPart = [addr.house_number, addr.road].filter(Boolean).join(' ');
+      const fullParts = [
+        roadPart,
+        (extraPostInfo && extraPostInfo.name) || village,
+        postTown,
+        district,
+        stateName,
+        pinCode,
+      ].filter(Boolean);
+      const uniqueFull = [...new Set(fullParts)].join(', ');
+
+      const pinInput = document.getElementById('cust-pincode');
       const locInput = document.getElementById('cust-location');
       const addrInput = document.getElementById('cust-address');
-      if (locInput) locInput.value = areaName;
-      if (addrInput && geo.display_name) addrInput.value = geo.display_name;
-      if (coordsEl) coordsEl.textContent = `Pinned: ${areaName} (${state.pinnedLat}, ${state.pinnedLng})`;
+      if (pinInput && pinCode) pinInput.value = pinCode;
+      if (locInput) locInput.value = areaLabel;
+      if (addrInput) addrInput.value = uniqueFull || geo.display_name || areaLabel;
+      if (coordsEl) coordsEl.textContent = `Pinned 📍 ${areaLabel} (${state.pinnedLat}, ${state.pinnedLng})`;
     }
   } catch (_) {
-    if (coordsEl) coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng}`;
+    if (coordsEl) coordsEl.textContent = `Pinned 📍 ${state.pinnedLat}, ${state.pinnedLng}`;
   }
 }
+
+window.lookupPincodeAndPinMap = async () => {
+  const pinInput = document.getElementById('cust-pincode');
+  const pin = (pinInput ? pinInput.value : '').replace(/\D/g, '').trim();
+  if (pin.length !== 6) {
+    return showToast('Please enter a valid 6-digit Pin Code.', 'warning');
+  }
+  const coordsEl = document.getElementById('map-pin-coords');
+  if (coordsEl) coordsEl.textContent = `Looking up Pin Code ${pin}...`;
+
+  let postInfo = { pincode: pin, name: '', district: '', state: '' };
+  try {
+    const poRes = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
+    if (poRes.ok) {
+      const poData = await poRes.json();
+      const offices = poData && poData[0] && poData[0].PostOffice;
+      if (Array.isArray(offices) && offices.length > 0) {
+        const po = offices[0];
+        postInfo = {
+          pincode: pin,
+          name: `${po.Name} Post`,
+          district: po.District || '',
+          state: po.State || '',
+        };
+        const locInput = document.getElementById('cust-location');
+        const addrInput = document.getElementById('cust-address');
+        if (locInput) locInput.value = `${po.Name}, ${po.Block || po.District}, PIN ${pin}`;
+        if (addrInput && !addrInput.value) {
+          addrInput.value = `${po.Name} Post, ${po.Block || ''}, ${po.District}, ${po.State} - ${pin}`.replace(/,\s*,/g, ',');
+        }
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(pin)}&country=India&format=jsonv2&limit=1`);
+    if (nomRes.ok) {
+      const places = await nomRes.json();
+      if (Array.isArray(places) && places.length > 0) {
+        const lat = parseFloat(places[0].lat);
+        const lon = parseFloat(places[0].lon);
+        await setMapPin(lat, lon, postInfo);
+        showToast(`Pinned ${postInfo.name || 'Pin Code ' + pin} on map!`);
+        return;
+      }
+    }
+  } catch (_) {}
+
+  if (postInfo.name) {
+    if (coordsEl) coordsEl.textContent = `Found ${postInfo.name}, ${postInfo.district} (${pin}) — Tap map to refine 📍`;
+    showToast(`Auto-filled ${postInfo.name} (${pin})!`);
+  } else {
+    showToast('Could not locate Pin Code on map. Tap the map to pin.', 'warning');
+  }
+};
 
 function initDeliveryMap() {
   if (!window.L) return;
@@ -454,19 +535,35 @@ function initDeliveryMap() {
   }
   setTimeout(() => {
     if (deliveryMap) deliveryMap.invalidateSize();
-  }, 200);
+  }, 150);
+  setTimeout(() => {
+    if (deliveryMap) deliveryMap.invalidateSize();
+  }, 450);
+
+  // Auto-detect GPS once when checkout opens if Location is enabled
+  if (!autoGpsTried && !state.pinnedLat && navigator.geolocation) {
+    autoGpsTried = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setMapPin(pos.coords.latitude, pos.coords.longitude),
+      () => {},
+      { enableHighAccuracy: true, timeout: 6000 }
+    );
+  }
 }
 
 window.useCurrentGpsLocation = () => {
   if (!navigator.geolocation) {
-    return showToast('GPS is not supported on this device. Tap the map to pin.', 'warning');
+    return showToast('GPS is not supported on this device. Enter Pin Code or tap the map.', 'warning');
   }
+  const coordsEl = document.getElementById('map-pin-coords');
+  if (coordsEl) coordsEl.textContent = 'Detecting your GPS location...';
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       setMapPin(pos.coords.latitude, pos.coords.longitude);
-      showToast('GPS location pinned on map!');
+      showToast('Location ON: GPS pinned & Village/Post/Pin Code filled!');
     },
-    () => showToast('Could not access GPS. Tap directly on the map to pin your location.', 'warning')
+    () => showToast('Please turn ON Location permission in browser, or enter Pin Code / tap map.', 'warning'),
+    { enableHighAccuracy: true, timeout: 8000 }
   );
 };
 
@@ -754,6 +851,15 @@ window.openCustomerCareModal = () => {
   await loadCatalog();
   renderCart();
   connectSSE();
+  const pinEl = document.getElementById('cust-pincode');
+  if (pinEl) {
+    pinEl.addEventListener('input', (e) => {
+      const digits = e.target.value.replace(/\D/g, '');
+      if (digits.length === 6) {
+        lookupPincodeAndPinMap();
+      }
+    });
+  }
   const params = new URLSearchParams(window.location.search);
   if (params.get('checkout') === '1' && state.cart.length > 0) {
     window.history.replaceState({}, '', '/');

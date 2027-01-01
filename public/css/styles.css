@@ -304,7 +304,40 @@ input, select, textarea {
   padding: 20px;
 }
 
-/* Hero Section */
+/* Compact Hero Strip (Amazon / Blinkit style) */
+.hero-strip {
+  background: linear-gradient(90deg, #dcfce7 0%, #f0fdf4 100%);
+  border: 1px solid var(--green-100);
+  border-radius: var(--radius-md);
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] .hero-strip {
+  background: linear-gradient(90deg, #064e3b 0%, #111827 100%);
+  border-color: #14532d;
+}
+
+.hero-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hero-strip-left h1 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--green-900);
+  margin: 0;
+}
+
+/* Hero Section (kept for compatibility) */
 .hero-banner {
   background: linear-gradient(120deg, #dcfce7 0%, #f0fdf4 55%, #ffffff 100%);
   border: 1px solid var(--green-100);

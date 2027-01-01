@@ -567,6 +567,11 @@ if (ua2faForm) {
   } catch (_) {}
 
   if (custState.token) {
+    if (localStorage.getItem('aks_redirect_checkout') === '1') {
+      localStorage.removeItem('aks_redirect_checkout');
+      window.location.href = '/?checkout=1';
+      return;
+    }
     loadDashboard();
   } else {
     document.getElementById('customer-auth-view').style.display = 'flex';
