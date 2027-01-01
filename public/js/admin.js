@@ -1965,6 +1965,91 @@ window.viewOrderMap = async (orderNum, lat, lng, address) => {
 let adminZonesMap = null;
 let drawnPolygonPoints = [];
 let drawnPolygonLayer = null;
+let drawnVertexMarkers = [];
+
+function redrawAdminPolygon() {
+  const info = document.getElementById('drawn-points-info');
+  if (info) {
+    info.textContent = `${drawnPolygonPoints.length} polygon point${drawnPolygonPoints.length === 1 ? '' : 's'} selected${drawnPolygonPoints.length >= 3 ? ' (ready to save — drag points to adjust)' : ' (click at least 3 points on map)'}`;
+  }
+
+  if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps) {
+    if (drawnPolygonLayer) drawnPolygonLayer.setMap(null);
+    drawnVertexMarkers.forEach((m) => m.setMap(null));
+    drawnVertexMarkers = [];
+    if (drawnPolygonPoints.length >= 2) {
+      drawnPolygonLayer = new google.maps.Polygon({
+        paths: drawnPolygonPoints,
+        strokeColor: '#16a34a',
+        fillColor: '#16a34a',
+        fillOpacity: 0.2,
+        map: adminZonesMap,
+      });
+    } else {
+      drawnPolygonLayer = null;
+    }
+    drawnPolygonPoints.forEach((pt, idx) => {
+      const m = new google.maps.Marker({
+        position: pt,
+        map: adminZonesMap,
+        draggable: true,
+        title: `Point ${idx + 1} (drag to move)`,
+      });
+      m.addListener('dragend', (ev) => {
+        drawnPolygonPoints[idx] = { lat: ev.latLng.lat(), lng: ev.latLng.lng() };
+        redrawAdminPolygon();
+      });
+      drawnVertexMarkers.push(m);
+    });
+    return;
+  }
+
+  if (adminZonesMap && window.L) {
+    if (drawnPolygonLayer) {
+      adminZonesMap.removeLayer(drawnPolygonLayer);
+      drawnPolygonLayer = null;
+    }
+    drawnVertexMarkers.forEach((m) => adminZonesMap.removeLayer(m));
+    drawnVertexMarkers = [];
+
+    if (drawnPolygonPoints.length >= 3) {
+      drawnPolygonLayer = L.polygon(
+        drawnPolygonPoints.map((p) => [p.lat, p.lng]),
+        { color: '#16a34a', fillOpacity: 0.22 }
+      ).addTo(adminZonesMap);
+    } else if (drawnPolygonPoints.length === 2) {
+      drawnPolygonLayer = L.polyline(
+        drawnPolygonPoints.map((p) => [p.lat, p.lng]),
+        { color: '#16a34a', dashArray: '5,5' }
+      ).addTo(adminZonesMap);
+    }
+
+    drawnPolygonPoints.forEach((pt, idx) => {
+      const icon = L.divIcon({
+        className: 'zone-vertex-pin',
+        html: `<div style="width:14px;height:14px;border-radius:50%;background:#16a34a;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.45);cursor:grab;"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+      });
+      const marker = L.marker([pt.lat, pt.lng], { draggable: true, icon }).addTo(adminZonesMap);
+      marker.on('drag', (ev) => {
+        const ll = ev.target.getLatLng();
+        drawnPolygonPoints[idx] = { lat: ll.lat, lng: ll.lng };
+        if (drawnPolygonLayer) {
+          drawnPolygonLayer.setLatLngs(drawnPolygonPoints.map((p) => [p.lat, p.lng]));
+        }
+      });
+      marker.on('dragend', () => redrawAdminPolygon());
+      drawnVertexMarkers.push(marker);
+    });
+  }
+}
+
+window.undoDrawnPoint = () => {
+  if (drawnPolygonPoints.length === 0) return;
+  drawnPolygonPoints.pop();
+  redrawAdminPolygon();
+};
 
 async function renderDeliveryZonesSection() {
   const el = document.getElementById('admin-content');
@@ -1976,6 +2061,7 @@ async function renderDeliveryZonesSection() {
   const ordersWithPins = (orderData.orders || []).filter((o) => o.delivery_lat && o.delivery_lng);
   drawnPolygonPoints = [];
   drawnPolygonLayer = null;
+  drawnVertexMarkers = [];
 
   el.innerHTML = `
     <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:18px; align-items:start;">
@@ -1983,13 +2069,14 @@ async function renderDeliveryZonesSection() {
         <div class="panel-header">
           <h3 class="panel-title">Draw Delivery Zones &amp; View Order Pins</h3>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="undoDrawnPoint()">Undo Point</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="clearDrawnZone()">Clear Drawing</button>
           </div>
         </div>
         <p style="font-size:0.8rem; color:var(--slate-600); margin-bottom:10px;">
-          Click points on the map (or use the Google Maps polygon tool) to outline a delivery zone, then fill the form on the right and click <strong>Save Delivery Zone</strong>. Customer order pins (📍) are shown live.
+          Drag the map to pan, scroll/pinch to zoom, and click points on the map to outline a delivery zone (drag green dots to adjust), then fill the form on the right and click <strong>Save Delivery Zone</strong>. Customer order pins (📍) are shown live.
         </p>
-        <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300);"></div>
+        <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300); position:relative; z-index:1;"></div>
         <div id="drawn-points-info" style="font-size:0.78rem; color:var(--green-800); font-weight:600; margin-top:6px;">0 polygon points selected</div>
       </div>
 
@@ -2067,7 +2154,11 @@ async function renderDeliveryZonesSection() {
   if (!mapEl) return;
 
   if (eng === 'google') {
-    const gMap = new google.maps.Map(mapEl, { center: { lat: 11.4547, lng: 77.4422 }, zoom: 13 });
+    const gMap = new google.maps.Map(mapEl, {
+      center: { lat: 11.4547, lng: 77.4422 },
+      zoom: 13,
+      gestureHandling: 'greedy',
+    });
     zones.forEach((z) => {
       if (z.polygon.length < 3) return;
       const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');
@@ -2079,28 +2170,26 @@ async function renderDeliveryZonesSection() {
     });
     if (google.maps.drawing) {
       const dm = new google.maps.drawing.DrawingManager({
-        drawingMode: google.maps.drawing.OverlayType.POLYGON,
+        drawingMode: null,
         drawingControl: true,
         drawingControlOptions: { position: google.maps.ControlPosition.TOP_CENTER, drawingModes: [google.maps.drawing.OverlayType.POLYGON] },
       });
       dm.setMap(gMap);
       google.maps.event.addListener(dm, 'polygoncomplete', (poly) => {
-        if (drawnPolygonLayer) drawnPolygonLayer.setMap(null);
-        drawnPolygonLayer = poly;
+        dm.setDrawingMode(null);
         drawnPolygonPoints = poly.getPath().getArray().map((ll) => ({ lat: ll.lat(), lng: ll.lng() }));
-        document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points ready to save`;
+        poly.setMap(null);
+        redrawAdminPolygon();
       });
     }
+    adminZonesMap = gMap;
     gMap.addListener('click', (e) => {
       drawnPolygonPoints.push({ lat: e.latLng.lat(), lng: e.latLng.lng() });
-      if (drawnPolygonLayer) drawnPolygonLayer.setMap(null);
-      drawnPolygonLayer = new google.maps.Polygon({ paths: drawnPolygonPoints, strokeColor: '#16a34a', fillColor: '#16a34a', fillOpacity: 0.2, map: gMap });
-      document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points selected`;
+      redrawAdminPolygon();
     });
-    adminZonesMap = gMap;
   } else if (window.L) {
     if (adminZonesMap && adminZonesMap.remove) adminZonesMap.remove();
-    const lMap = L.map('admin-zones-map').setView([11.4547, 77.4422], 13);
+    const lMap = L.map('admin-zones-map', { dragging: true, tap: true }).setView([11.4547, 77.4422], 13);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(lMap);
     zones.forEach((z) => {
       if (z.polygon.length < 3) return;
@@ -2110,14 +2199,15 @@ async function renderDeliveryZonesSection() {
     ordersWithPins.forEach((o) => {
       L.marker([o.delivery_lat, o.delivery_lng]).bindPopup(`<strong>${o.order_number}</strong><br/>${o.customer_name}<br/>${o.delivery_address}`).addTo(lMap);
     });
-    lMap.on('click', (e) => {
-      drawnPolygonPoints.push({ lat: e.latlng.lat, lng: e.latlng.lng() });
-      if (drawnPolygonLayer) lMap.removeLayer(drawnPolygonLayer);
-      drawnPolygonLayer = L.polygon(drawnPolygonPoints.map((p) => [p.lat, p.lng]), { color: '#16a34a', fillOpacity: 0.22 }).addTo(lMap);
-      document.getElementById('drawn-points-info').textContent = `${drawnPolygonPoints.length} polygon points selected`;
-    });
     adminZonesMap = lMap;
+    lMap.on('click', (e) => {
+      drawnPolygonPoints.push({ lat: e.latlng.lat, lng: e.latlng.lng });
+      redrawAdminPolygon();
+    });
     setTimeout(() => lMap.invalidateSize(), 200);
+    setTimeout(() => lMap.invalidateSize(), 600);
+  } else {
+    mapEl.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#991b1b;font-size:0.9rem;padding:16px;text-align:center;">Map library failed to load. Please refresh the page.</div>';
   }
 }
 
@@ -2128,6 +2218,11 @@ window.clearDrawnZone = () => {
     else if (adminZonesMap && adminZonesMap.removeLayer) adminZonesMap.removeLayer(drawnPolygonLayer);
     drawnPolygonLayer = null;
   }
+  drawnVertexMarkers.forEach((m) => {
+    if (m.setMap) m.setMap(null);
+    else if (adminZonesMap && adminZonesMap.removeLayer) adminZonesMap.removeLayer(m);
+  });
+  drawnVertexMarkers = [];
   const info = document.getElementById('drawn-points-info');
   if (info) info.textContent = '0 polygon points selected';
 };
