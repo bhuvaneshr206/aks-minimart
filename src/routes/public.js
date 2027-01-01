@@ -1,9 +1,24 @@
 const express = require('express');
+const QRCode = require('qrcode');
 const { db } = require('../db/schema');
-const { optionalCustomer } = require('../middleware/auth');
+const { authenticateCustomer } = require('../middleware/auth');
 const { broadcastEvent } = require('../services/events');
 
 const router = express.Router();
+
+// Generate scannable UPI QR Code SVG/DataURL for Google Pay / PhonePe
+router.get('/upi-qr', async (req, res) => {
+  const amount = Number(req.query.amount || 0).toFixed(2);
+  const app = String(req.query.app || 'UPI');
+  const upiId = process.env.AKS_UPI_ID || 'aksminimart@okaxis';
+  const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent('AKS MiniMart')}&am=${amount}&cu=INR&tn=${encodeURIComponent('AKS MiniMart ' + app + ' Order')}`;
+  try {
+    const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 220, margin: 1, color: { dark: '#14532d', light: '#ffffff' } });
+    res.json({ qr_data_url: qrDataUrl, upi_id: upiId, upi_uri: upiUri, amount });
+  } catch (err) {
+    res.status(500).json({ error: 'Could not generate UPI QR code.' });
+  }
+});
 
 // Public categories
 router.get('/categories', (req, res) => {
@@ -125,20 +140,28 @@ router.get('/products/:id', (req, res) => {
   res.json({ product: { ...product, images, variants }, related });
 });
 
-// Place order (backend is the sole authority for price and stock!)
-router.post('/orders', optionalCustomer, (req, res) => {
-  const { customer_name, customer_phone, delivery_location, delivery_address, items, payment_method = 'COD' } = req.body || {};
+// Place order (customer MUST be logged in; backend is the sole authority for price and stock!)
+router.post('/orders', authenticateCustomer, (req, res) => {
+  const {
+    customer_name,
+    customer_phone,
+    delivery_location = 'Map Pin',
+    delivery_address,
+    delivery_lat = null,
+    delivery_lng = null,
+    items,
+    payment_method = 'Cash on Delivery',
+    payment_ref = null,
+  } = req.body || {};
 
-  if (!customer_name || !customer_phone || !delivery_location || !delivery_address) {
-    return res.status(400).json({ error: 'Customer name, phone, delivery location, and address are required.' });
+  if (!customer_name || !customer_phone || !delivery_address) {
+    return res.status(400).json({ error: 'Customer name, phone, and delivery address are required.' });
   }
+  const allowedPayments = ['Google Pay QR', 'PhonePe QR', 'Cash on Delivery', 'Other UPI'];
+  const finalPaymentMethod = allowedPayments.includes(payment_method) ? payment_method : 'Cash on Delivery';
+
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Cart is empty.' });
-  }
-
-  const area = db.prepare('SELECT * FROM service_areas WHERE name = ?').get(delivery_location);
-  if (area && area.status !== 'active') {
-    return res.status(400).json({ error: `Delivery to ${delivery_location} is currently ${area.status.replace('_', ' ')}.` });
   }
 
   const placeOrderTx = db.transaction(() => {
@@ -200,9 +223,23 @@ router.post('/orders', optionalCustomer, (req, res) => {
     const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
 
     const orderRes = db.prepare(`
-      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, subtotal, delivery_fee, total_amount, payment_method, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
-    `).run(orderNumber, req.customer ? req.customer.id : null, customer_name.trim(), customer_phone.trim(), delivery_location, delivery_address.trim(), subtotal, deliveryFee, totalAmount, payment_method);
+      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, delivery_lat, delivery_lng, subtotal, delivery_fee, total_amount, payment_method, payment_ref, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+    `).run(
+      orderNumber,
+      req.customer.id,
+      customer_name.trim(),
+      customer_phone.trim(),
+      String(delivery_location || 'Map Pin').trim(),
+      delivery_address.trim(),
+      delivery_lat !== null ? Number(delivery_lat) : null,
+      delivery_lng !== null ? Number(delivery_lng) : null,
+      subtotal,
+      deliveryFee,
+      totalAmount,
+      finalPaymentMethod,
+      payment_ref ? String(payment_ref).trim() : null
+    );
 
     const orderId = orderRes.lastInsertRowid;
 

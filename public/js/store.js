@@ -5,8 +5,10 @@ const state = {
   activeCategory: 'all',
   search: '',
   sort: 'popular',
-  location: localStorage.getItem('aks_location') || 'Chennai Central',
+  location: localStorage.getItem('aks_location') || 'Map Pin',
   cart: JSON.parse(localStorage.getItem('aks_cart') || '[]'),
+  pinnedLat: null,
+  pinnedLng: null,
 };
 
 function fmtINR(val) {
@@ -369,18 +371,136 @@ document.getElementById('search-input').addEventListener('input', (e) => {
   }, 250);
 });
 
-document.getElementById('proceed-checkout-btn').addEventListener('click', () => {
+let deliveryMap = null;
+let deliveryMarker = null;
+
+function setMapPin(lat, lng) {
+  state.pinnedLat = Number(lat.toFixed(6));
+  state.pinnedLng = Number(lng.toFixed(6));
+  const coordsEl = document.getElementById('map-pin-coords');
+  if (coordsEl) {
+    coordsEl.textContent = `Pinned Location: ${state.pinnedLat}, ${state.pinnedLng}`;
+  }
+  if (deliveryMap) {
+    if (deliveryMarker) {
+      deliveryMarker.setLatLng([lat, lng]);
+    } else {
+      deliveryMarker = L.marker([lat, lng], { draggable: true }).addTo(deliveryMap);
+      deliveryMarker.on('dragend', () => {
+        const pos = deliveryMarker.getLatLng();
+        setMapPin(pos.lat, pos.lng);
+      });
+    }
+    deliveryMap.setView([lat, lng], 15);
+  }
+}
+
+function initDeliveryMap() {
+  if (!window.L) return;
+  const mapEl = document.getElementById('delivery-map');
+  if (!mapEl) return;
+
+  if (!deliveryMap) {
+    const startLat = state.pinnedLat || 11.0168;
+    const startLng = state.pinnedLng || 76.9558;
+    deliveryMap = L.map('delivery-map').setView([startLat, startLng], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap',
+      maxZoom: 19,
+    }).addTo(deliveryMap);
+
+    deliveryMap.on('click', (e) => {
+      setMapPin(e.latlng.lat, e.latlng.lng);
+    });
+  }
+  setTimeout(() => {
+    if (deliveryMap) deliveryMap.invalidateSize();
+  }, 200);
+}
+
+window.useCurrentGpsLocation = () => {
+  if (!navigator.geolocation) {
+    return showToast('GPS is not supported on this device. Tap the map to pin.', 'warning');
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      setMapPin(pos.coords.latitude, pos.coords.longitude);
+      showToast('GPS location pinned on map!');
+    },
+    () => showToast('Could not access GPS. Tap directly on the map to pin your location.', 'warning')
+  );
+};
+
+window.handlePaymentMethodChange = async () => {
+  const method = document.getElementById('payment-method').value;
+  const qrBox = document.getElementById('upi-qr-box');
+  if (method === 'Google Pay QR' || method === 'PhonePe QR') {
+    const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
+    const delivery = subtotal < 499 ? 30 : 0;
+    const total = subtotal + delivery;
+    qrBox.style.display = 'block';
+    document.getElementById('upi-qr-title').textContent = `Scan with ${method === 'Google Pay QR' ? 'Google Pay' : 'PhonePe'} to Pay ${fmtINR(total)}`;
+    try {
+      const res = await fetch(`/api/public/upi-qr?amount=${total}&app=${encodeURIComponent(method)}`);
+      const data = await res.json();
+      document.getElementById('upi-qr-img').src = data.qr_data_url;
+      document.getElementById('upi-id-text').textContent = `UPI ID: ${data.upi_id} • Amount: ${fmtINR(total)}`;
+    } catch (_) {}
+  } else {
+    qrBox.style.display = 'none';
+  }
+};
+
+async function openCheckoutModal() {
   document.getElementById('cart-drawer-overlay').classList.remove('open');
-  document.getElementById('cust-location').value = state.location;
-  document.getElementById('checkout-form').style.display = 'flex';
   document.getElementById('order-confirmation').style.display = 'none';
+  document.getElementById('checkout-modal-overlay').classList.add('open');
+
+  const token = localStorage.getItem('aks_customer_token');
+  let loggedInCustomer = null;
+  if (token) {
+    try {
+      const meRes = await fetch('/api/customer/auth/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        loggedInCustomer = meData.customer;
+      }
+    } catch (_) {}
+  }
+
+  const loginGate = document.getElementById('checkout-login-required');
+  const form = document.getElementById('checkout-form');
+
+  if (!loggedInCustomer) {
+    loginGate.style.display = 'block';
+    form.style.display = 'none';
+    return;
+  }
+
+  loginGate.style.display = 'none';
+  form.style.display = 'flex';
+  if (!document.getElementById('cust-name').value) {
+    document.getElementById('cust-name').value = loggedInCustomer.full_name || '';
+  }
+  if (!document.getElementById('cust-phone').value && loggedInCustomer.mobile) {
+    document.getElementById('cust-phone').value = loggedInCustomer.mobile;
+  }
+
   const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
   const delivery = subtotal < 499 ? 30 : 0;
   document.getElementById('checkout-summary').innerHTML = `
-    <strong>${state.cart.reduce((s, c) => s + c.quantity, 0)} items</strong> • Subtotal: ${fmtINR(subtotal)} • Delivery: ${delivery === 0 ? 'FREE' : fmtINR(delivery)} • <strong>Total: ${fmtINR(subtotal + delivery)}</strong>
+    <div style="display:flex; justify-content:space-between;"><span>Items (${state.cart.reduce((s, c) => s + c.quantity, 0)})</span><strong>${fmtINR(subtotal)}</strong></div>
+    <div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Delivery Charge</span><strong>${delivery === 0 ? 'FREE (Orders ₹499+)' : fmtINR(delivery)}</strong></div>
+    <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(subtotal + delivery)}</strong></div>
   `;
-  document.getElementById('checkout-modal-overlay').classList.add('open');
-});
+
+  initDeliveryMap();
+  handlePaymentMethodChange();
+}
+
+document.getElementById('proceed-checkout-btn').addEventListener('click', openCheckoutModal);
 
 document.getElementById('close-checkout-btn').addEventListener('click', () => {
   document.getElementById('checkout-modal-overlay').classList.remove('open');
@@ -388,25 +508,42 @@ document.getElementById('close-checkout-btn').addEventListener('click', () => {
 
 document.getElementById('checkout-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const token = localStorage.getItem('aks_customer_token');
+  if (!token) {
+    showToast('Please sign in to place an order.', 'warning');
+    openCheckoutModal();
+    return;
+  }
+
   const btn = document.getElementById('place-order-btn');
   btn.disabled = true;
   btn.textContent = 'Verifying stock & prices...';
 
   try {
+    const paymentMethod = document.getElementById('payment-method').value;
+    const paymentRef = document.getElementById('payment-ref')?.value.trim() || null;
     const res = await fetch('/api/public/orders', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({
         customer_name: document.getElementById('cust-name').value,
         customer_phone: document.getElementById('cust-phone').value,
-        delivery_location: state.location,
+        delivery_location: document.getElementById('cust-location').value.trim() || 'Map Pin',
         delivery_address: document.getElementById('cust-address').value,
+        delivery_lat: state.pinnedLat,
+        delivery_lng: state.pinnedLng,
+        payment_method: paymentMethod,
+        payment_ref: paymentRef,
         items: state.cart,
       }),
     });
     const data = await res.json();
     if (!res.ok) {
       showToast(data.error || 'Checkout failed.', 'error');
+      if (res.status === 401) openCheckoutModal();
       loadCatalog();
       return;
     }
@@ -422,8 +559,8 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
       <div style="font-size:2.4rem; margin-bottom:8px;">✅</div>
       <h4 style="font-size:1.2rem; font-weight:800; color:var(--green-800);">Order Placed Successfully!</h4>
       <p style="margin:6px 0; font-size:0.95rem;">Order ID: <strong>${data.order.order_number}</strong></p>
-      <p style="color:var(--slate-600); font-size:0.88rem; margin-bottom:14px;">Total Paid (Backend Verified): <strong>${fmtINR(data.order.total_amount)}</strong></p>
-      <button class="btn btn-primary" onclick="document.getElementById('checkout-modal-overlay').classList.remove('open')">Continue Shopping</button>
+      <p style="color:var(--slate-600); font-size:0.86rem;">Payment: <strong>${paymentMethod}</strong> • Total: <strong>${fmtINR(data.order.total_amount)}</strong></p>
+      <button class="btn btn-primary" style="margin-top:14px;" onclick="document.getElementById('checkout-modal-overlay').classList.remove('open')">Continue Shopping</button>
     `;
   } finally {
     btn.disabled = false;
@@ -453,6 +590,11 @@ function connectSSE() {
   await loadCatalog();
   renderCart();
   connectSSE();
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('checkout') === '1' && state.cart.length > 0) {
+    window.history.replaceState({}, '', '/');
+    openCheckoutModal();
+  }
 })();
 
 // Register Service Worker & Automatic Mobile Home Screen Install Prompt

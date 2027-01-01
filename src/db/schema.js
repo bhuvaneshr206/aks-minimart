@@ -515,8 +515,11 @@ function initSchema() {
   safeAddColumn('admin_users', 'two_factor_secret TEXT');
   safeAddColumn('admin_users', 'token_version INTEGER NOT NULL DEFAULT 1');
   safeAddColumn('orders', 'customer_id INTEGER');
-  safeAddColumn('orders', "payment_method TEXT DEFAULT 'COD'");
+  safeAddColumn('orders', "payment_method TEXT DEFAULT 'Cash on Delivery'");
   safeAddColumn('orders', "payment_status TEXT DEFAULT 'paid'");
+  safeAddColumn('orders', 'payment_ref TEXT');
+  safeAddColumn('orders', 'delivery_lat REAL');
+  safeAddColumn('orders', 'delivery_lng REAL');
 }
 
 module.exports = { db, initSchema };

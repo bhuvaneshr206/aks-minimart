@@ -207,6 +207,11 @@ document.getElementById('cust-forgot-form').addEventListener('submit', async (e)
 
 // Dashboard
 async function loadDashboard() {
+  if (localStorage.getItem('aks_redirect_checkout') === '1') {
+    localStorage.removeItem('aks_redirect_checkout');
+    window.location.href = '/?checkout=1';
+    return;
+  }
   try {
     const data = await custApi('/api/customer/account/dashboard');
     custState.dashboard = data;
@@ -267,9 +272,7 @@ window.switchAccTab = (tab) => {
         <input type="text" id="a-label" placeholder="Label (Home/Work)" value="Home" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
         <input type="text" id="a-rec" placeholder="Recipient Name" value="${d.profile.full_name}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
         <input type="tel" id="a-phone" placeholder="Mobile" value="${d.profile.mobile || ''}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
-        <select id="a-loc" style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;">
-          <option>Chennai Central</option><option>Anna Nagar</option><option>Adyar</option><option>T. Nagar</option>
-        </select>
+        <input type="text" id="a-loc" placeholder="Area / Town / Landmark" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
         <input type="text" id="a-line" placeholder="Full Street Address" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px; grid-column:1/-1;" />
         <button type="submit" class="btn btn-primary btn-sm">+ Add Address</button>
       </form>
@@ -485,6 +488,9 @@ if (ua2faForm) {
 
 (async function init() {
   const params = new URLSearchParams(window.location.search);
+  if (params.get('redirect') === 'checkout') {
+    localStorage.setItem('aks_redirect_checkout', '1');
+  }
   const googleToken = params.get('google_token');
   const authError = params.get('auth_error');
 
