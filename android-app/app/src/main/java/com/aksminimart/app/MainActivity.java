@@ -114,7 +114,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView footerCredit = new TextView(this);
-        footerCredit.setText("AKS MiniMart  •  Developed by BHUVANESH RAJES");
+        footerCredit.setText("AKS MiniMart  •  Developed by BHUVANESH RAJESH");
         footerCredit.setTextColor(Color.parseColor("#14532D"));
         footerCredit.setBackgroundColor(Color.parseColor("#F0FDF4"));
         footerCredit.setTextSize(12);
