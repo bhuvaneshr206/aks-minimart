@@ -551,19 +551,36 @@ function initDeliveryMap() {
   }
 }
 
-window.useCurrentGpsLocation = () => {
-  if (!navigator.geolocation) {
-    return showToast('GPS is not supported on this device. Enter Pin Code or tap the map.', 'warning');
-  }
+window.useCurrentGpsLocation = async () => {
   const coordsEl = document.getElementById('map-pin-coords');
   if (coordsEl) coordsEl.textContent = 'Detecting your GPS location...';
+
+  const fallbackIpLocation = async () => {
+    try {
+      const r = await fetch('https://ipapi.co/json/');
+      if (r.ok) {
+        const ip = await r.json();
+        if (ip.latitude && ip.longitude) {
+          await setMapPin(ip.latitude, ip.longitude);
+          showToast('Pinned approximate area! Drag 📍 pin or enter Pin Code for exact Village/Post.', 'warning');
+          return;
+        }
+      }
+    } catch (_) {}
+    if (coordsEl) coordsEl.textContent = 'Tap on map or enter 6-digit Pin Code to auto-fill Village & Post 📍';
+    showToast('Please turn ON Location permission, or enter Pin Code / tap map.', 'warning');
+  };
+
+  if (!navigator.geolocation) {
+    return fallbackIpLocation();
+  }
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       setMapPin(pos.coords.latitude, pos.coords.longitude);
       showToast('Location ON: GPS pinned & Village/Post/Pin Code filled!');
     },
-    () => showToast('Please turn ON Location permission in browser, or enter Pin Code / tap map.', 'warning'),
-    { enableHighAccuracy: true, timeout: 8000 }
+    () => fallbackIpLocation(),
+    { enableHighAccuracy: true, timeout: 7000 }
   );
 };
 
