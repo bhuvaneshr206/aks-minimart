@@ -719,16 +719,16 @@ async function initDeliveryMap() {
       }
     } else if (window.L) {
       deliveryMap = L.map('delivery-map').setView([startLat, startLng], 13);
-      const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      custStreetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap',
         maxZoom: 19,
       });
-      const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      custSatelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         attribution: '&copy; Esri Satellite',
         maxZoom: 19,
       });
-      streetLayer.addTo(deliveryMap);
-      L.control.layers({ 'Street Map': streetLayer, 'Satellite': satelliteLayer }, null, { position: 'topright' }).addTo(deliveryMap);
+      custStreetLayer.addTo(deliveryMap);
+      L.control.layers({ 'Street Map': custStreetLayer, 'Satellite': custSatelliteLayer }, null, { position: 'topright' }).addTo(deliveryMap);
       deliveryMap.on('click', (e) => {
         state.pinnedAccuracyM = null;
         setMapPin(e.latlng.lat, e.latlng.lng);
@@ -752,29 +752,98 @@ async function initDeliveryMap() {
   }
 }
 
-window.useCurrentGpsLocation = () => {
+let custStreetLayer = null;
+let custSatelliteLayer = null;
+let custSatelliteActive = false;
+
+window.toggleCustomerSatellite = () => {
+  const btn = document.getElementById('cust-sat-btn');
+  if (mapEngine === 'google' && deliveryMap && window.google && window.google.maps) {
+    custSatelliteActive = !custSatelliteActive;
+    deliveryMap.setMapTypeId(custSatelliteActive ? 'hybrid' : 'roadmap');
+    if (btn) btn.textContent = custSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
+    return;
+  }
+  if (deliveryMap && custStreetLayer && custSatelliteLayer) {
+    custSatelliteActive = !custSatelliteActive;
+    if (custSatelliteActive) {
+      if (deliveryMap.hasLayer(custStreetLayer)) deliveryMap.removeLayer(custStreetLayer);
+      custSatelliteLayer.addTo(deliveryMap);
+    } else {
+      if (deliveryMap.hasLayer(custSatelliteLayer)) deliveryMap.removeLayer(custSatelliteLayer);
+      custStreetLayer.addTo(deliveryMap);
+    }
+    if (btn) btn.textContent = custSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
+  }
+};
+
+function getAccurateCustomerGps(onProgress) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('GPS not supported'));
+    let bestPos = null;
+    let settled = false;
+    let watchId = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (bestPos) resolve(bestPos);
+    };
+    const timer = setTimeout(() => {
+      if (bestPos) finish();
+      else {
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        reject(new Error('GPS timed out'));
+      }
+    }, 5000);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!bestPos || (pos.coords && pos.coords.accuracy < bestPos.coords.accuracy)) {
+          bestPos = pos;
+          if (onProgress) onProgress(pos);
+        }
+        if (pos.coords && pos.coords.accuracy <= 20) {
+          clearTimeout(timer);
+          finish();
+        }
+      },
+      (err) => {
+        if (!bestPos) {
+          clearTimeout(timer);
+          settled = true;
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+          reject(err);
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+
+window.useCurrentGpsLocation = async () => {
   const coordsEl = document.getElementById('map-pin-coords');
   if (!navigator.geolocation) {
     if (coordsEl) coordsEl.textContent = 'GPS not supported. Search or tap the map 📍';
     return showToast('GPS is not supported on this device. Search or tap the map.', 'warning');
   }
-  if (coordsEl) coordsEl.textContent = 'Getting your high-accuracy GPS location...';
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      state.lastGpsLat = pos.coords.latitude;
-      state.lastGpsLng = pos.coords.longitude;
-      setMapPin(pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
-      showToast(`GPS locked (±${Math.round(pos.coords.accuracy)} m)! Drag pin to fine-tune.`);
-    },
-    (err) => {
-      const msg = err && err.code === 1
-        ? 'Location permission denied. Allow Location in browser settings, or search / tap map.'
-        : 'GPS timed out. Try outdoors, search your area, or tap the map.';
-      if (coordsEl) coordsEl.textContent = msg;
-      showToast(msg, 'warning');
-    },
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-  );
+  if (coordsEl) coordsEl.textContent = 'Locking high-accuracy GPS location...';
+  try {
+    const pos = await getAccurateCustomerGps((p) => {
+      if (coordsEl) coordsEl.textContent = `Refining GPS accuracy... (±${Math.round(p.coords.accuracy)} m)`;
+    });
+    state.lastGpsLat = pos.coords.latitude;
+    state.lastGpsLng = pos.coords.longitude;
+    setMapPin(pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
+    showToast(`Accurate GPS locked (±${Math.round(pos.coords.accuracy)} m)! Drag pin to fine-tune.`);
+  } catch (err) {
+    const msg = err && err.code === 1
+      ? 'Location permission denied. Allow Location in browser settings, or search / tap map.'
+      : 'GPS timed out. Try outdoors, search your area, or tap the map.';
+    if (coordsEl) coordsEl.textContent = msg;
+    showToast(msg, 'warning');
+  }
 };
 
 window.recenterGpsPin = () => {

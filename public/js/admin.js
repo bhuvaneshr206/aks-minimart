@@ -1946,7 +1946,12 @@ window.viewOrderMap = async (orderNum, lat, lng, address) => {
 
   if (eng === 'google') {
     setTimeout(() => {
-      const gMap = new google.maps.Map(mapEl, { center: { lat, lng }, zoom: 17 });
+      const gMap = new google.maps.Map(mapEl, {
+        center: { lat, lng },
+        zoom: 17,
+        mapTypeControl: true,
+        gestureHandling: 'greedy',
+      });
       new google.maps.Marker({ position: { lat, lng }, map: gMap, title: orderNum });
     }, 100);
   } else if (window.L) {
@@ -1955,8 +1960,12 @@ window.viewOrderMap = async (orderNum, lat, lng, address) => {
         adminOrderMap.remove();
       }
       adminOrderMap = L.map('admin-order-map').setView([lat, lng], 16);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(adminOrderMap);
+      const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 });
+      const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri Satellite', maxZoom: 19 });
+      streetLayer.addTo(adminOrderMap);
+      L.control.layers({ 'Street Map': streetLayer, 'Satellite': satelliteLayer }, null, { position: 'topright' }).addTo(adminOrderMap);
       L.marker([lat, lng]).addTo(adminOrderMap).bindPopup(`<strong>${orderNum}</strong><br/>${address}`).openPopup();
+      adminOrderMap.invalidateSize();
     }, 150);
   }
 };
@@ -2051,6 +2060,147 @@ window.undoDrawnPoint = () => {
   redrawAdminPolygon();
 };
 
+let adminZonesStreetLayer = null;
+let adminZonesSatelliteLayer = null;
+let adminZonesSatelliteActive = false;
+let adminGpsMarker = null;
+let adminGpsCircle = null;
+
+function getAdminAccurateGpsPosition(onProgress) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      return reject(new Error('GPS is not supported on this device.'));
+    }
+    let bestPos = null;
+    let settled = false;
+    let watchId = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (bestPos) resolve(bestPos);
+    };
+    const timer = setTimeout(() => {
+      if (bestPos) finish();
+      else {
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        reject(new Error('GPS timed out. Try moving near a window or outdoors.'));
+      }
+    }, 5000);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!bestPos || (pos.coords && pos.coords.accuracy < bestPos.coords.accuracy)) {
+          bestPos = pos;
+          if (onProgress) onProgress(pos);
+        }
+        if (pos.coords && pos.coords.accuracy <= 20) {
+          clearTimeout(timer);
+          finish();
+        }
+      },
+      (err) => {
+        if (!bestPos) {
+          clearTimeout(timer);
+          settled = true;
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+          reject(err);
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+
+window.toggleAdminZonesSatellite = () => {
+  const btn = document.getElementById('admin-sat-btn');
+  if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps) {
+    adminZonesSatelliteActive = !adminZonesSatelliteActive;
+    adminZonesMap.setMapTypeId(adminZonesSatelliteActive ? 'hybrid' : 'roadmap');
+    if (btn) btn.textContent = adminZonesSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
+    return;
+  }
+  if (adminZonesMap && adminZonesStreetLayer && adminZonesSatelliteLayer) {
+    adminZonesSatelliteActive = !adminZonesSatelliteActive;
+    if (adminZonesSatelliteActive) {
+      if (adminZonesMap.hasLayer(adminZonesStreetLayer)) adminZonesMap.removeLayer(adminZonesStreetLayer);
+      adminZonesSatelliteLayer.addTo(adminZonesMap);
+    } else {
+      if (adminZonesMap.hasLayer(adminZonesSatelliteLayer)) adminZonesMap.removeLayer(adminZonesSatelliteLayer);
+      adminZonesStreetLayer.addTo(adminZonesMap);
+    }
+    if (btn) btn.textContent = adminZonesSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
+  }
+};
+
+window.useAdminGpsLocation = async () => {
+  const gpsInfo = document.getElementById('admin-gps-info');
+  if (!navigator.geolocation) {
+    return showToast('GPS is not supported on this device.', 'warning');
+  }
+  if (gpsInfo) gpsInfo.textContent = 'Locking accurate GPS signal...';
+  try {
+    const pos = await getAdminAccurateGpsPosition((p) => {
+      if (gpsInfo) gpsInfo.textContent = `Refining GPS... (±${Math.round(p.coords.accuracy)} m)`;
+    });
+    const lat = pos.coords.latitude;
+    const lng = pos.coords.longitude;
+    const acc = Math.round(pos.coords.accuracy || 0);
+    if (gpsInfo) gpsInfo.textContent = `GPS locked: ${lat.toFixed(6)}, ${lng.toFixed(6)} (±${acc} m)`;
+
+    if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps) {
+      adminZonesMap.setCenter({ lat, lng });
+      adminZonesMap.setZoom(16);
+      if (adminGpsMarker) adminGpsMarker.setMap(null);
+      if (adminGpsCircle) adminGpsCircle.setMap(null);
+      adminGpsMarker = new google.maps.Marker({
+        position: { lat, lng },
+        map: adminZonesMap,
+        title: `Your GPS Location (±${acc} m)`,
+      });
+      if (acc > 0) {
+        adminGpsCircle = new google.maps.Circle({
+          map: adminZonesMap,
+          center: { lat, lng },
+          radius: acc,
+          strokeColor: '#2563eb',
+          strokeOpacity: 0.5,
+          fillColor: '#3b82f6',
+          fillOpacity: 0.12,
+        });
+      }
+    } else if (adminZonesMap && window.L) {
+      adminZonesMap.setView([lat, lng], 16);
+      if (adminGpsMarker) adminZonesMap.removeLayer(adminGpsMarker);
+      if (adminGpsCircle) adminZonesMap.removeLayer(adminGpsCircle);
+      if (acc > 0) {
+        adminGpsCircle = L.circle([lat, lng], {
+          radius: acc,
+          color: '#2563eb',
+          fillColor: '#3b82f6',
+          fillOpacity: 0.12,
+          weight: 1,
+        }).addTo(adminZonesMap);
+      }
+      adminGpsMarker = L.circleMarker([lat, lng], {
+        radius: 8,
+        color: '#ffffff',
+        weight: 2.5,
+        fillColor: '#2563eb',
+        fillOpacity: 1,
+      }).bindPopup(`<strong>Your Current Location</strong><br/>Accuracy: ±${acc} m`).addTo(adminZonesMap).openPopup();
+    }
+    showToast(`GPS locked (±${acc} m)! Click points around your location to draw zone.`);
+  } catch (err) {
+    const msg = err && err.code === 1
+      ? 'Location permission denied. Please allow Location in your browser.'
+      : (err && err.message) || 'Could not lock GPS signal.';
+    if (gpsInfo) gpsInfo.textContent = msg;
+    showToast(msg, 'warning');
+  }
+};
+
 async function renderDeliveryZonesSection() {
   const el = document.getElementById('admin-content');
   const [zoneData, orderData] = await Promise.all([
@@ -2062,22 +2212,30 @@ async function renderDeliveryZonesSection() {
   drawnPolygonPoints = [];
   drawnPolygonLayer = null;
   drawnVertexMarkers = [];
+  adminZonesSatelliteActive = false;
+  adminGpsMarker = null;
+  adminGpsCircle = null;
 
   el.innerHTML = `
     <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:18px; align-items:start;">
       <div class="panel">
-        <div class="panel-header">
+        <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
           <h3 class="panel-title">Draw Delivery Zones &amp; View Order Pins</h3>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="useAdminGpsLocation()">📍 Use My Current Location</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="admin-sat-btn" onclick="toggleAdminZonesSatellite()">🛰️ Satellite</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="undoDrawnPoint()">Undo Point</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="clearDrawnZone()">Clear Drawing</button>
           </div>
         </div>
         <p style="font-size:0.8rem; color:var(--slate-600); margin-bottom:10px;">
-          Drag the map to pan, scroll/pinch to zoom, and click points on the map to outline a delivery zone (drag green dots to adjust), then fill the form on the right and click <strong>Save Delivery Zone</strong>. Customer order pins (📍) are shown live.
+          Drag the map to pan, switch to <strong>Satellite</strong> view, or click <strong>Use My Current Location</strong> to center on your GPS. Click points on the map to outline a delivery zone (drag green dots to adjust), then click <strong>Save Delivery Zone</strong>.
         </p>
         <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300); position:relative; z-index:1;"></div>
-        <div id="drawn-points-info" style="font-size:0.78rem; color:var(--green-800); font-weight:600; margin-top:6px;">0 polygon points selected</div>
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:6px;">
+          <div id="drawn-points-info" style="font-size:0.78rem; color:var(--green-800); font-weight:600;">0 polygon points selected</div>
+          <div id="admin-gps-info" style="font-size:0.76rem; color:var(--slate-600); font-weight:600;"></div>
+        </div>
       </div>
 
       <div class="panel">
@@ -2157,6 +2315,7 @@ async function renderDeliveryZonesSection() {
     const gMap = new google.maps.Map(mapEl, {
       center: { lat: 11.4547, lng: 77.4422 },
       zoom: 13,
+      mapTypeControl: true,
       gestureHandling: 'greedy',
     });
     zones.forEach((z) => {
@@ -2190,7 +2349,10 @@ async function renderDeliveryZonesSection() {
   } else if (window.L) {
     if (adminZonesMap && adminZonesMap.remove) adminZonesMap.remove();
     const lMap = L.map('admin-zones-map', { dragging: true, tap: true }).setView([11.4547, 77.4422], 13);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(lMap);
+    adminZonesStreetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 });
+    adminZonesSatelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri Satellite', maxZoom: 19 });
+    adminZonesStreetLayer.addTo(lMap);
+    L.control.layers({ 'Street Map': adminZonesStreetLayer, 'Satellite': adminZonesSatelliteLayer }, null, { position: 'topright' }).addTo(lMap);
     zones.forEach((z) => {
       if (z.polygon.length < 3) return;
       const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');

@@ -280,8 +280,11 @@ window.switchAccTab = (tab) => {
       <h2 style="margin-bottom:14px;">My Addresses</h2>
       <div style="margin-bottom:14px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-          <label style="font-size:0.84rem; font-weight:700;">Pin Your Location 📍 (Tap Map or Turn On GPS)</label>
-          <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 Location ON (Auto-Fill)</button>
+          <label style="font-size:0.84rem; font-weight:700;">Pin Your Location 📍 (Tap Map or Use GPS)</label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 Use My Current Location</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="acc-sat-btn" onclick="toggleAccSatellite()">🛰️ Satellite</button>
+          </div>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
           <input type="text" id="a-pincode" placeholder="Enter Pin Code or Village / Town (e.g. Gopichettipalayam)" style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
@@ -685,6 +688,10 @@ async function setAccMapPin(lat, lng, extraPostInfo = null) {
   }
 }
 
+let accStreetLayer = null;
+let accSatelliteLayer = null;
+let accSatelliteActive = false;
+
 function initAccAddressMap() {
   if (!window.L) return;
   const mapEl = document.getElementById('acc-address-map');
@@ -694,43 +701,102 @@ function initAccAddressMap() {
     accMap = null;
     accMarker = null;
   }
+  accSatelliteActive = false;
   accMap = L.map('acc-address-map').setView([11.4547, 77.4422], 13);
-  const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  accStreetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenStreetMap',
     maxZoom: 19,
   });
-  const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  accSatelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
     attribution: '&copy; Esri Satellite',
     maxZoom: 19,
   });
-  streetLayer.addTo(accMap);
-  L.control.layers({ 'Street Map': streetLayer, 'Satellite': satelliteLayer }, null, { position: 'topright' }).addTo(accMap);
+  accStreetLayer.addTo(accMap);
+  L.control.layers({ 'Street Map': accStreetLayer, 'Satellite': accSatelliteLayer }, null, { position: 'topright' }).addTo(accMap);
 
   accMap.on('click', (e) => setAccMapPin(e.latlng.lat, e.latlng.lng));
   setTimeout(() => { if (accMap) accMap.invalidateSize(); }, 200);
 }
 
-window.useAccGpsLocation = () => {
+window.toggleAccSatellite = () => {
+  const btn = document.getElementById('acc-sat-btn');
+  if (!accMap || !accStreetLayer || !accSatelliteLayer) return;
+  accSatelliteActive = !accSatelliteActive;
+  if (accSatelliteActive) {
+    if (accMap.hasLayer(accStreetLayer)) accMap.removeLayer(accStreetLayer);
+    accSatelliteLayer.addTo(accMap);
+  } else {
+    if (accMap.hasLayer(accSatelliteLayer)) accMap.removeLayer(accSatelliteLayer);
+    accStreetLayer.addTo(accMap);
+  }
+  if (btn) btn.textContent = accSatelliteActive ? '🗺️ Street Map' : '🛰️ Satellite';
+};
+
+function getAccurateAccountGps(onProgress) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('GPS not supported'));
+    let bestPos = null;
+    let settled = false;
+    let watchId = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+      if (bestPos) resolve(bestPos);
+    };
+    const timer = setTimeout(() => {
+      if (bestPos) finish();
+      else {
+        settled = true;
+        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+        reject(new Error('GPS timed out'));
+      }
+    }, 5000);
+
+    watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        if (!bestPos || (pos.coords && pos.coords.accuracy < bestPos.coords.accuracy)) {
+          bestPos = pos;
+          if (onProgress) onProgress(pos);
+        }
+        if (pos.coords && pos.coords.accuracy <= 20) {
+          clearTimeout(timer);
+          finish();
+        }
+      },
+      (err) => {
+        if (!bestPos) {
+          clearTimeout(timer);
+          settled = true;
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+          reject(err);
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  });
+}
+
+window.useAccGpsLocation = async () => {
   const coordsEl = document.getElementById('acc-map-coords');
   if (!navigator.geolocation) {
     if (coordsEl) coordsEl.textContent = 'GPS not supported. Enter 6-digit Pin Code or tap the map 📍';
     return showToast('GPS is not supported on this device. Enter Pin Code or tap the map.', 'warning');
   }
-  if (coordsEl) coordsEl.textContent = 'Getting your exact GPS location... (please Allow Location if asked)';
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      setAccMapPin(pos.coords.latitude, pos.coords.longitude);
-      showToast('Exact GPS location pinned & address auto-filled!');
-    },
-    (err) => {
-      const msg = err && err.code === 1
-        ? 'Location permission is blocked. Tap the 🔒 icon in address bar → Allow Location, or enter Pin Code.'
-        : 'Could not lock GPS signal. Try again outdoors, enter Pin Code, or tap your area on the map.';
-      if (coordsEl) coordsEl.textContent = msg;
-      showToast(msg, 'warning');
-    },
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-  );
+  if (coordsEl) coordsEl.textContent = 'Locking high-accuracy GPS location... (please Allow Location if asked)';
+  try {
+    const pos = await getAccurateAccountGps((p) => {
+      if (coordsEl) coordsEl.textContent = `Refining GPS accuracy... (±${Math.round(p.coords.accuracy)} m)`;
+    });
+    setAccMapPin(pos.coords.latitude, pos.coords.longitude);
+    showToast(`Accurate GPS locked (±${Math.round(pos.coords.accuracy)} m) & address auto-filled!`);
+  } catch (err) {
+    const msg = err && err.code === 1
+      ? 'Location permission is blocked. Tap the 🔒 icon in address bar → Allow Location, or enter Pin Code.'
+      : 'Could not lock GPS signal. Try again outdoors, enter Pin Code, or tap your area on the map.';
+    if (coordsEl) coordsEl.textContent = msg;
+    showToast(msg, 'warning');
+  }
 };
 
 window.lookupAccPincode = async () => {
