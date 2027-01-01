@@ -2065,52 +2065,22 @@ let adminZonesSatelliteLayer = null;
 let adminZonesSatelliteActive = false;
 let adminGpsMarker = null;
 let adminGpsCircle = null;
+let editingZoneId = null;
+let adminZonesCache = [];
 
-function getAdminAccurateGpsPosition(onProgress) {
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      return reject(new Error('GPS is not supported on this device.'));
-    }
-    let bestPos = null;
-    let settled = false;
-    let watchId = null;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-      if (bestPos) resolve(bestPos);
-    };
-    const timer = setTimeout(() => {
-      if (bestPos) finish();
-      else {
-        settled = true;
-        if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-        reject(new Error('GPS timed out. Try moving near a window or outdoors.'));
-      }
-    }, 5000);
+function formatAdminAccuracyLabel(accuracyM) {
+  if (accuracyM === null || accuracyM === undefined || !Number.isFinite(Number(accuracyM))) return '';
+  const m = Math.round(Number(accuracyM));
+  if (m >= 1000) return `±${(m / 1000).toFixed(1)} km (${m} m)`;
+  return `±${m} m`;
+}
 
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (!bestPos || (pos.coords && pos.coords.accuracy < bestPos.coords.accuracy)) {
-          bestPos = pos;
-          if (onProgress) onProgress(pos);
-        }
-        if (pos.coords && pos.coords.accuracy <= 20) {
-          clearTimeout(timer);
-          finish();
-        }
-      },
-      (err) => {
-        if (!bestPos) {
-          clearTimeout(timer);
-          settled = true;
-          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-          reject(err);
-        }
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
-  });
+function getAdminPreciseLocationHelpHtml() {
+  return `
+    <strong>How to enable Precise Location:</strong><br/>
+    • <strong>Android (Chrome):</strong> Settings → Location → App permissions → Chrome → Allow &amp; turn ON <em>Use precise location</em>.<br/>
+    • <strong>iPhone (Safari/Chrome):</strong> Settings → Privacy &amp; Security → Location Services → Browser → <em>While Using</em> &amp; turn ON <em>Precise Location</em>.
+  `;
 }
 
 window.toggleAdminZonesSatellite = () => {
@@ -2134,71 +2104,203 @@ window.toggleAdminZonesSatellite = () => {
   }
 };
 
-window.useAdminGpsLocation = async () => {
+window.useAdminGpsLocation = () => {
   const gpsInfo = document.getElementById('admin-gps-info');
+  const retryBtn = document.getElementById('admin-retry-gps-btn');
+  const helpEl = document.getElementById('admin-gps-help');
+
   if (!navigator.geolocation) {
+    if (gpsInfo) gpsInfo.textContent = 'GPS not supported on this device.';
+    if (helpEl) {
+      helpEl.style.display = 'block';
+      helpEl.innerHTML = 'Your browser does not support GPS. Please search an address or pan the map manually.';
+    }
     return showToast('GPS is not supported on this device.', 'warning');
   }
-  if (gpsInfo) gpsInfo.textContent = 'Locking accurate GPS signal...';
-  try {
-    const pos = await getAdminAccurateGpsPosition((p) => {
-      if (gpsInfo) gpsInfo.textContent = `Refining GPS... (±${Math.round(p.coords.accuracy)} m)`;
-    });
-    const lat = pos.coords.latitude;
-    const lng = pos.coords.longitude;
-    const acc = Math.round(pos.coords.accuracy || 0);
-    if (gpsInfo) gpsInfo.textContent = `GPS locked: ${lat.toFixed(6)}, ${lng.toFixed(6)} (±${acc} m)`;
 
-    if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps) {
-      adminZonesMap.setCenter({ lat, lng });
-      adminZonesMap.setZoom(16);
-      if (adminGpsMarker) adminGpsMarker.setMap(null);
-      if (adminGpsCircle) adminGpsCircle.setMap(null);
-      adminGpsMarker = new google.maps.Marker({
-        position: { lat, lng },
-        map: adminZonesMap,
-        title: `Your GPS Location (±${acc} m)`,
-      });
-      if (acc > 0) {
-        adminGpsCircle = new google.maps.Circle({
+  if (gpsInfo) gpsInfo.textContent = 'Requesting device GPS location...';
+  if (helpEl) helpEl.style.display = 'none';
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = Math.round(pos.coords.accuracy || 0);
+      const isPoor = acc > 500;
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
+      if (gpsInfo) {
+        gpsInfo.style.color = isPoor ? '#b45309' : 'var(--green-800)';
+        gpsInfo.textContent = `Location: ${lat.toFixed(6)}, ${lng.toFixed(6)} (${formatAdminAccuracyLabel(acc)}${isPoor ? ' • Low accuracy' : ''})`;
+      }
+
+      if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps) {
+        adminZonesMap.setCenter({ lat, lng });
+        adminZonesMap.setZoom(isPoor ? 13 : 16);
+        if (adminGpsMarker) adminGpsMarker.setMap(null);
+        if (adminGpsCircle) adminGpsCircle.setMap(null);
+        adminGpsMarker = new google.maps.Marker({
+          position: { lat, lng },
           map: adminZonesMap,
-          center: { lat, lng },
-          radius: acc,
-          strokeColor: '#2563eb',
-          strokeOpacity: 0.5,
-          fillColor: '#3b82f6',
-          fillOpacity: 0.12,
+          title: `Reported Location (${formatAdminAccuracyLabel(acc)})`,
         });
+        if (acc > 0 && acc <= 5000) {
+          adminGpsCircle = new google.maps.Circle({
+            map: adminZonesMap,
+            center: { lat, lng },
+            radius: acc,
+            strokeColor: '#2563eb',
+            strokeOpacity: 0.5,
+            fillColor: '#3b82f6',
+            fillOpacity: 0.12,
+          });
+        }
+      } else if (adminZonesMap && window.L) {
+        adminZonesMap.setView([lat, lng], isPoor ? 13 : 16);
+        if (adminGpsMarker) adminZonesMap.removeLayer(adminGpsMarker);
+        if (adminGpsCircle) adminZonesMap.removeLayer(adminGpsCircle);
+        if (acc > 0 && acc <= 5000) {
+          adminGpsCircle = L.circle([lat, lng], {
+            radius: acc,
+            color: '#2563eb',
+            fillColor: '#3b82f6',
+            fillOpacity: 0.12,
+            weight: 1,
+          }).addTo(adminZonesMap);
+        }
+        adminGpsMarker = L.circleMarker([lat, lng], {
+          radius: 8,
+          color: '#ffffff',
+          weight: 2.5,
+          fillColor: '#2563eb',
+          fillOpacity: 1,
+        }).bindPopup(`<strong>Reported Location</strong><br/>Accuracy: ${formatAdminAccuracyLabel(acc)}`).addTo(adminZonesMap).openPopup();
       }
-    } else if (adminZonesMap && window.L) {
-      adminZonesMap.setView([lat, lng], 16);
-      if (adminGpsMarker) adminZonesMap.removeLayer(adminGpsMarker);
-      if (adminGpsCircle) adminZonesMap.removeLayer(adminGpsCircle);
-      if (acc > 0) {
-        adminGpsCircle = L.circle([lat, lng], {
-          radius: acc,
-          color: '#2563eb',
-          fillColor: '#3b82f6',
-          fillOpacity: 0.12,
-          weight: 1,
-        }).addTo(adminZonesMap);
+
+      if (isPoor) {
+        if (helpEl) {
+          helpEl.style.display = 'block';
+          helpEl.innerHTML = `
+            <strong>Low GPS Accuracy (${formatAdminAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not precise GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search an address above.<br/>
+            ${getAdminPreciseLocationHelpHtml()}
+          `;
+        }
+        showToast(`Approximate location only (${formatAdminAccuracyLabel(acc)}). Retry Location or search address.`, 'warning');
+      } else {
+        if (helpEl) helpEl.style.display = 'none';
+        showToast(`Location detected (${formatAdminAccuracyLabel(acc)})! Click points on the map to draw zone.`);
       }
-      adminGpsMarker = L.circleMarker([lat, lng], {
-        radius: 8,
-        color: '#ffffff',
-        weight: 2.5,
-        fillColor: '#2563eb',
-        fillOpacity: 1,
-      }).bindPopup(`<strong>Your Current Location</strong><br/>Accuracy: ±${acc} m`).addTo(adminZonesMap).openPopup();
-    }
-    showToast(`GPS locked (±${acc} m)! Click points around your location to draw zone.`);
-  } catch (err) {
-    const msg = err && err.code === 1
-      ? 'Location permission denied. Please allow Location in your browser.'
-      : (err && err.message) || 'Could not lock GPS signal.';
-    if (gpsInfo) gpsInfo.textContent = msg;
-    showToast(msg, 'warning');
+    },
+    (err) => {
+      if (retryBtn) retryBtn.style.display = 'inline-flex';
+      let msg = 'Unable to detect GPS location.';
+      if (err && err.code === 1) {
+        msg = 'Location permission denied. Allow Location in browser settings, then click Retry Location.';
+      } else if (err && err.code === 2) {
+        msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry Location.';
+      } else if (err && err.code === 3) {
+        msg = 'GPS request timed out. Move near a window or outdoors and click Retry Location.';
+      }
+      if (gpsInfo) {
+        gpsInfo.style.color = '#991b1b';
+        gpsInfo.textContent = msg;
+      }
+      if (helpEl) {
+        helpEl.style.display = 'block';
+        helpEl.innerHTML = `<strong>${msg}</strong><br/>${getAdminPreciseLocationHelpHtml()}`;
+      }
+      showToast(msg, 'warning');
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+};
+
+window.searchAdminMapAddress = async () => {
+  const input = document.getElementById('admin-map-search');
+  const raw = (input ? input.value : '').trim();
+  if (!raw || raw.length < 2) return showToast('Enter an address, town, or PIN code to search.', 'warning');
+
+  if (adminMapEngine === 'google' && adminZonesMap && window.google && window.google.maps && window.google.maps.Geocoder) {
+    try {
+      const geocoder = new google.maps.Geocoder();
+      const loc = await new Promise((resolve, reject) => {
+        geocoder.geocode({ address: raw, componentRestrictions: { country: 'IN' } }, (results, status) => {
+          if (status === 'OK' && Array.isArray(results) && results.length > 0 && results[0].geometry) {
+            resolve(results[0].geometry.location);
+          } else {
+            reject(new Error(status));
+          }
+        });
+      });
+      adminZonesMap.setCenter(loc);
+      adminZonesMap.setZoom(15);
+      showToast(`Centered map on "${raw}"`);
+      return;
+    } catch (_) {}
   }
+
+  try {
+    const isPin = /^\d{6}$/.test(raw);
+    const searchUrl = isPin
+      ? `https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(raw)}&country=India&format=jsonv2&limit=1`
+      : `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&countrycodes=in&format=jsonv2&limit=1`;
+    const res = await fetch(searchUrl);
+    if (res.ok) {
+      const places = await res.json();
+      if (Array.isArray(places) && places.length > 0) {
+        const lat = parseFloat(places[0].lat);
+        const lng = parseFloat(places[0].lon);
+        if (adminMapEngine === 'google' && adminZonesMap) {
+          adminZonesMap.setCenter({ lat, lng });
+          adminZonesMap.setZoom(15);
+        } else if (adminZonesMap && window.L) {
+          adminZonesMap.setView([lat, lng], 15);
+        }
+        showToast(`Centered map on "${places[0].display_name || raw}"`);
+        return;
+      }
+    }
+  } catch (_) {}
+  showToast(`Could not find "${raw}" on map.`, 'warning');
+};
+
+window.editDeliveryZone = (id) => {
+  const z = adminZonesCache.find((item) => item.id === id);
+  if (!z) return;
+  editingZoneId = z.id;
+  document.getElementById('dz-form-title').textContent = `Edit Delivery Zone: ${z.name}`;
+  document.getElementById('dz-submit-btn').textContent = 'Update Delivery Zone';
+  document.getElementById('dz-cancel-edit-btn').style.display = 'inline-flex';
+  document.getElementById('dz-name').value = z.name || '';
+  document.getElementById('dz-status').value = z.status || 'active';
+  document.getElementById('dz-color').value = z.color || '#16a34a';
+  document.getElementById('dz-fee').value = z.delivery_fee ?? 30;
+  document.getElementById('dz-min-free').value = z.min_free_delivery ?? 499;
+
+  drawnPolygonPoints = Array.isArray(z.polygon) ? z.polygon.map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })) : [];
+  redrawAdminPolygon();
+
+  if (drawnPolygonPoints.length > 0 && adminZonesMap) {
+    const first = drawnPolygonPoints[0];
+    if (adminMapEngine === 'google') {
+      adminZonesMap.setCenter(first);
+      adminZonesMap.setZoom(14);
+    } else if (window.L) {
+      adminZonesMap.setView([first.lat, first.lng], 14);
+    }
+  }
+  showToast(`Editing "${z.name}". Drag green dots or click map to modify boundary.`);
+};
+
+window.cancelEditDeliveryZone = () => {
+  editingZoneId = null;
+  document.getElementById('dz-form-title').textContent = 'Create Delivery Zone';
+  document.getElementById('dz-submit-btn').textContent = 'Save Delivery Zone';
+  document.getElementById('dz-cancel-edit-btn').style.display = 'none';
+  document.getElementById('create-zone-form').reset();
+  document.getElementById('dz-color').value = '#16a34a';
+  document.getElementById('dz-fee').value = '30';
+  document.getElementById('dz-min-free').value = '499';
+  clearDrawnZone();
 };
 
 async function renderDeliveryZonesSection() {
@@ -2208,6 +2310,7 @@ async function renderDeliveryZonesSection() {
     api('/api/admin/orders'),
   ]);
   const zones = zoneData.zones || [];
+  adminZonesCache = zones;
   const ordersWithPins = (orderData.orders || []).filter((o) => o.delivery_lat && o.delivery_lng);
   drawnPolygonPoints = [];
   drawnPolygonLayer = null;
@@ -2215,6 +2318,7 @@ async function renderDeliveryZonesSection() {
   adminZonesSatelliteActive = false;
   adminGpsMarker = null;
   adminGpsCircle = null;
+  editingZoneId = null;
 
   el.innerHTML = `
     <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:18px; align-items:start;">
@@ -2223,23 +2327,32 @@ async function renderDeliveryZonesSection() {
           <h3 class="panel-title">Draw Delivery Zones &amp; View Order Pins</h3>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
             <button type="button" class="btn btn-primary btn-sm" onclick="useAdminGpsLocation()">📍 Use My Current Location</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="admin-retry-gps-btn" onclick="useAdminGpsLocation()" style="display:none;">🔄 Retry Location</button>
             <button type="button" class="btn btn-secondary btn-sm" id="admin-sat-btn" onclick="toggleAdminZonesSatellite()">🛰️ Satellite</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="undoDrawnPoint()">Undo Point</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="clearDrawnZone()">Clear Drawing</button>
           </div>
         </div>
+        <div style="display:flex; gap:8px; margin-bottom:8px;">
+          <input type="text" id="admin-map-search" placeholder="Search any address, street, town, or PIN code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="searchAdminMapAddress()">Search 📍</button>
+        </div>
         <p style="font-size:0.8rem; color:var(--slate-600); margin-bottom:10px;">
-          Drag the map to pan, switch to <strong>Satellite</strong> view, or click <strong>Use My Current Location</strong> to center on your GPS. Click points on the map to outline a delivery zone (drag green dots to adjust), then click <strong>Save Delivery Zone</strong>.
+          Drag the map to pan, switch between <strong>Roadmap / Satellite</strong>, or click <strong>Use My Current Location</strong>. Click points on the map to outline a delivery zone (drag green dots to adjust), then click <strong>Save Delivery Zone</strong>.
         </p>
         <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300); position:relative; z-index:1;"></div>
         <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:6px;">
           <div id="drawn-points-info" style="font-size:0.78rem; color:var(--green-800); font-weight:600;">0 polygon points selected</div>
           <div id="admin-gps-info" style="font-size:0.76rem; color:var(--slate-600); font-weight:600;"></div>
         </div>
+        <div id="admin-gps-help" style="display:none; margin-top:6px; padding:8px 10px; background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; font-size:0.75rem; color:#92400e;"></div>
       </div>
 
       <div class="panel">
-        <h3 class="panel-title" style="margin-bottom:12px;">Create Delivery Zone</h3>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
+          <h3 class="panel-title" id="dz-form-title" style="margin:0;">Create Delivery Zone</h3>
+          <button type="button" class="btn btn-secondary btn-sm" id="dz-cancel-edit-btn" onclick="cancelEditDeliveryZone()" style="display:none;">Cancel Edit</button>
+        </div>
         <form id="create-zone-form" style="display:flex; flex-direction:column; gap:10px;">
           <div class="form-field"><label>Zone / Area Name *</label><input type="text" id="dz-name" required placeholder="e.g. Gobichettipalayam Town" /></div>
           <div class="form-grid">
@@ -2256,7 +2369,7 @@ async function renderDeliveryZonesSection() {
             <div class="form-field"><label>Delivery Charge (₹)</label><input type="number" id="dz-fee" value="30" min="0" step="1" /></div>
             <div class="form-field"><label>Free Delivery Above (₹)</label><input type="number" id="dz-min-free" value="499" min="0" step="1" /></div>
           </div>
-          <button type="submit" class="btn btn-primary" ${can('orders:manage') ? '' : 'disabled'}>Save Delivery Zone</button>
+          <button type="submit" class="btn btn-primary" id="dz-submit-btn" ${can('orders:manage') ? '' : 'disabled'}>Save Delivery Zone</button>
         </form>
 
         <h4 style="font-size:0.95rem; font-weight:700; margin:18px 0 8px;">Configured Zones (${zones.length})</h4>
@@ -2269,6 +2382,7 @@ async function renderDeliveryZonesSection() {
                 <div style="font-size:0.76rem; color:var(--slate-500);">Fee: ₹${z.delivery_fee} • Free ≥ ₹${z.min_free_delivery} • ${z.polygon.length} pts</div>
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="editDeliveryZone(${z.id})" ${can('orders:manage') ? '' : 'disabled'}>Edit</button>
                 <select onchange="updateDeliveryZoneStatus(${z.id}, this.value)" style="padding:4px 6px; border-radius:6px; font-size:0.78rem;">
                   <option value="active" ${z.status === 'active' ? 'selected' : ''}>Active</option>
                   <option value="coming_soon" ${z.status === 'coming_soon' ? 'selected' : ''}>Coming Soon</option>
@@ -2288,19 +2402,28 @@ async function renderDeliveryZonesSection() {
     if (drawnPolygonPoints.length < 3) {
       return showToast('Please draw a polygon with at least 3 points on the map first.', 'warning');
     }
+    const payload = {
+      name: document.getElementById('dz-name').value.trim(),
+      status: document.getElementById('dz-status').value,
+      color: document.getElementById('dz-color').value,
+      delivery_fee: Number(document.getElementById('dz-fee').value || 0),
+      min_free_delivery: Number(document.getElementById('dz-min-free').value || 0),
+      polygon: drawnPolygonPoints,
+    };
     try {
-      await api('/api/admin/delivery-zones', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: document.getElementById('dz-name').value.trim(),
-          status: document.getElementById('dz-status').value,
-          color: document.getElementById('dz-color').value,
-          delivery_fee: Number(document.getElementById('dz-fee').value || 0),
-          min_free_delivery: Number(document.getElementById('dz-min-free').value || 0),
-          polygon: drawnPolygonPoints,
-        }),
-      });
-      showToast('Delivery zone saved!');
+      if (editingZoneId) {
+        await api(`/api/admin/delivery-zones/${editingZoneId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        showToast('Delivery zone updated!');
+      } else {
+        await api('/api/admin/delivery-zones', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        showToast('Delivery zone saved!');
+      }
       renderDeliveryZonesSection();
     } catch (err) {
       showToast(err.message, 'error');
@@ -2318,10 +2441,21 @@ async function renderDeliveryZonesSection() {
       mapTypeControl: true,
       gestureHandling: 'greedy',
     });
+    const searchInput = document.getElementById('admin-map-search');
+    if (searchInput && google.maps.places) {
+      const ac = new google.maps.places.Autocomplete(searchInput, { componentRestrictions: { country: 'in' } });
+      ac.addListener('place_changed', () => {
+        const place = ac.getPlace();
+        if (place && place.geometry && place.geometry.location) {
+          gMap.setCenter(place.geometry.location);
+          gMap.setZoom(15);
+        }
+      });
+    }
     zones.forEach((z) => {
       if (z.polygon.length < 3) return;
       const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');
-      new google.maps.Polygon({ paths: z.polygon, strokeColor: col, fillColor: col, fillOpacity: 0.18, map: gMap });
+      new google.maps.Polygon({ paths: z.polygon, strokeColor: col, fillColor: col, fillOpacity: 0.18, clickable: false, map: gMap });
     });
     ordersWithPins.forEach((o) => {
       const m = new google.maps.Marker({ position: { lat: Number(o.delivery_lat), lng: Number(o.delivery_lng) }, map: gMap, title: `${o.order_number} - ${o.customer_name}` });

@@ -197,6 +197,7 @@
             <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
               <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry Location</button>
               <button type="button" class="btn btn-secondary btn-sm" id="cust-sat-btn" onclick="toggleCustomerSatellite()">🛰️ Satellite</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
               <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
@@ -211,10 +212,12 @@
             <span id="map-pin-coords" style="color:var(--green-800); font-weight:600;">Tap map, search, or click "Use My Current Location"</span>
             <span id="map-gps-accuracy" style="color:var(--slate-600); font-weight:600;"></span>
           </div>
+          <div id="map-gps-help" style="display:none; margin-top:6px; padding:8px 10px; background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; font-size:0.75rem; color:#92400e;"></div>
           <div id="delivery-zone-status" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:0.82rem; font-weight:600;"></div>
         </div>
 
         <div id="structured-address-preview" style="display:none; background:var(--slate-100); border:1px solid var(--slate-200); border-radius:8px; padding:8px 10px; font-size:0.78rem; color:var(--slate-700);"></div>
+        <div id="address-overwrite-prompt" style="display:none; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:8px 10px; font-size:0.78rem; color:#1e40af; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"></div>
 
         <div>
           <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Locality / Village / PIN *</label>
