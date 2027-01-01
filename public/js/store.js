@@ -560,13 +560,48 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
       <h4 style="font-size:1.2rem; font-weight:800; color:var(--green-800);">Order Placed Successfully!</h4>
       <p style="margin:6px 0; font-size:0.95rem;">Order ID: <strong>${data.order.order_number}</strong></p>
       <p style="color:var(--slate-600); font-size:0.86rem;">Payment: <strong>${paymentMethod}</strong> • Total: <strong>${fmtINR(data.order.total_amount)}</strong></p>
-      <button class="btn btn-primary" style="margin-top:14px;" onclick="document.getElementById('checkout-modal-overlay').classList.remove('open')">Continue Shopping</button>
+      <div style="display:flex; gap:8px; justify-content:center; margin-top:14px; flex-wrap:wrap;">
+        <a href="/account?view=dashboard" class="btn btn-outline-green">View in My Orders →</a>
+        <button class="btn btn-primary" onclick="document.getElementById('checkout-modal-overlay').classList.remove('open')">Continue Shopping</button>
+      </div>
     `;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Place Order (Backend Verified)';
   }
 });
+
+async function refreshCustomerHeader() {
+  const token = localStorage.getItem('aks_customer_token');
+  const loginLink = document.getElementById('customer-account-link');
+  const welcomeWrap = document.getElementById('customer-welcome-wrap');
+  const welcomeName = document.getElementById('customer-welcome-name');
+  if (!loginLink || !welcomeWrap) return;
+
+  if (token) {
+    try {
+      const res = await fetch('/api/customer/auth/me', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        loginLink.style.display = 'none';
+        welcomeWrap.style.display = 'flex';
+        welcomeName.textContent = `Welcome, ${data.customer.full_name}`;
+        return;
+      }
+    } catch (_) {}
+  }
+  loginLink.style.display = 'inline-flex';
+  welcomeWrap.style.display = 'none';
+}
+
+window.storeCustomerLogout = () => {
+  fetch('/api/customer/auth/logout', { method: 'POST' });
+  localStorage.removeItem('aks_customer_token');
+  refreshCustomerHeader();
+  showToast('Logged out.');
+};
 
 // Real-time SSE listener for instant Admin -> Customer price & stock sync
 function connectSSE() {
@@ -585,6 +620,7 @@ function connectSSE() {
 }
 
 (async function init() {
+  await refreshCustomerHeader();
   await loadServiceAreas();
   await loadCategories();
   await loadCatalog();

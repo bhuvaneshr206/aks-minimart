@@ -88,7 +88,12 @@ document.getElementById('cust-login-form').addEventListener('submit', async (e) 
     if (!res.ok) throw new Error(data.error || 'Login failed');
     custState.token = data.token;
     localStorage.setItem('aks_customer_token', data.token);
-    loadDashboard();
+    if (localStorage.getItem('aks_redirect_checkout') === '1') {
+      localStorage.removeItem('aks_redirect_checkout');
+      window.location.href = '/?checkout=1';
+    } else {
+      window.location.href = '/';
+    }
   } catch (err) {
     errEl.textContent = err.message;
     errEl.style.display = 'block';
@@ -151,7 +156,12 @@ document.getElementById('cust-otp-form').addEventListener('submit', async (e) =>
     custState.token = data.token;
     localStorage.setItem('aks_customer_token', data.token);
     showToast(data.linked ? 'Password linked to your Google account!' : 'Account verified & created!');
-    loadDashboard();
+    if (localStorage.getItem('aks_redirect_checkout') === '1') {
+      localStorage.removeItem('aks_redirect_checkout');
+      window.location.href = '/?checkout=1';
+    } else {
+      window.location.href = '/';
+    }
   } catch (err) {
     errEl.textContent = err.message;
     errEl.style.display = 'block';
@@ -497,7 +507,13 @@ if (ua2faForm) {
   if (googleToken) {
     custState.token = googleToken;
     localStorage.setItem('aks_customer_token', googleToken);
-    window.history.replaceState({}, '', '/account');
+    if (localStorage.getItem('aks_redirect_checkout') === '1') {
+      localStorage.removeItem('aks_redirect_checkout');
+      window.location.href = '/?checkout=1';
+      return;
+    }
+    window.location.href = '/';
+    return;
   } else if (authError) {
     window.history.replaceState({}, '', '/account');
     setTimeout(() => {
