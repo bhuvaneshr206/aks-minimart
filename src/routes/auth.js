@@ -14,7 +14,7 @@ const {
   verifyTotp,
   buildTotpUri,
 } = require('../utils/security');
-const { sendOtpEmail } = require('../services/mailer');
+const { sendOtpEmail, isEmailConfigured } = require('../services/mailer');
 
 const router = express.Router();
 

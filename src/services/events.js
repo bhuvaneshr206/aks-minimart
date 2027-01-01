@@ -9,7 +9,11 @@ function addSseClient(req, res) {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders?.();
 
-  res.write(`event: connected\ndata: ${JSON.stringify({ timestamp: Date.now() })}\n\n`);
+  res.write(`retry: 15000\nevent: connected\ndata: ${JSON.stringify({ timestamp: Date.now() })}\n\n`);
+
+  if (process.env.VERCEL) {
+    return res.end();
+  }
 
   clients.add(res);
   const keepAlive = setInterval(() => {
