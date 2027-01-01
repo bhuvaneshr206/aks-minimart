@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AKS MiniMart – Admin Dashboard &amp; Barcode Scanner</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2315803d'/><text x='16' y='21' font-size='13' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'>AKS</text></svg>" />
+  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body>
+  <!-- First-Time Initial Super Admin Setup Wizard -->
+  <div id="setup-view" class="login-screen" style="display:none;">
+    <div class="login-card" style="max-width:500px;">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
+        <div class="brand-mark">AKS</div>
+        <div>
+          <h1 style="font-size:1.25rem; font-weight:800; color:var(--green-900);">Initial Super Admin Setup</h1>
+          <p style="font-size:0.82rem; color:var(--slate-500);">First-time secure installation for AKS MiniMart</p>
+        </div>
+      </div>
+
+      <div style="background:var(--green-50); border:1px solid var(--green-100); padding:10px 12px; border-radius:8px; font-size:0.8rem; color:var(--green-900); margin-bottom:14px;">
+        Enter your official AKS MiniMart Gmail address, verify ownership via Email OTP, and create your private Super Admin credentials. Never use your Gmail password as your admin password.
+      </div>
+
+      <form id="setup-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="form-field">
+          <label>Official AKS MiniMart Gmail Address *</label>
+          <div style="display:flex; gap:8px;">
+            <input type="email" id="setup-email" required placeholder="aksminimart.admin@gmail.com" style="flex:1;" />
+            <button type="button" class="btn btn-outline-green btn-sm" id="setup-send-otp-btn" onclick="requestSetupOtp()">Send OTP</button>
+          </div>
+          <div id="setup-otp-info" style="font-size:0.78rem; color:var(--green-700); margin-top:4px; display:none;"></div>
+        </div>
+
+        <div class="form-field">
+          <label>Email Verification OTP (6 digits) *</label>
+          <input type="text" id="setup-otp" required maxlength="6" placeholder="Enter 6-digit OTP" />
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Owner Full Name *</label>
+            <input type="text" id="setup-fullname" required placeholder="e.g. Arun Kumar" />
+          </div>
+          <div class="form-field">
+            <label>Admin Username *</label>
+            <input type="text" id="setup-username" required placeholder="e.g. aks_superadmin" />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Create Strong Admin Password *</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="setup-password" required placeholder="Min 8 chars, upper, lower, number, symbol" style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwVisibility('setup-password', this)">Show</button>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Two-Factor Authentication (2FA) Method *</label>
+          <select id="setup-2fa-method">
+            <option value="email_otp">Email OTP 2FA (Send code to verified Gmail)</option>
+            <option value="totp">Authenticator App (TOTP 6-digit code)</option>
+          </select>
+        </div>
+
+        <div id="setup-error" style="color:var(--red-600); font-size:0.84rem; display:none;"></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Complete Super Admin Setup</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Admin Login View (Completely Separate from Customer Login) -->
+  <div id="login-view" class="login-screen" style="display:none;">
+    <div class="login-card">
+      <div style="display:flex; align-items:center; gap:10px; margin-bottom:18px;">
+        <div class="brand-mark">AKS</div>
+        <div>
+          <h1 style="font-size:1.25rem; font-weight:800; color:var(--green-900);">AKS MiniMart Admin</h1>
+          <p style="font-size:0.82rem; color:var(--slate-500);">Restricted Store &amp; Staff Portal</p>
+        </div>
+      </div>
+
+      <!-- Step 1: Credentials -->
+      <form id="login-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="form-field">
+          <label>Admin Username or Verified Email</label>
+          <input type="text" id="login-username" required autocomplete="username" placeholder="Enter admin username or Gmail" />
+        </div>
+        <div class="form-field">
+          <label>Admin Password</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="Enter admin password" style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="togglePwVisibility('login-password', this)">Show</button>
+          </div>
+        </div>
+        <div id="login-error" style="color:var(--red-600); font-size:0.84rem; display:none;"></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Sign In to Admin Dashboard</button>
+        <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-top:4px;">
+          <button type="button" style="color:var(--green-700); font-weight:600;" onclick="showAdminRecovery()">Forgot Admin Password?</button>
+          <a href="/" style="color:var(--slate-500);">← Customer Store</a>
+        </div>
+      </form>
+
+      <!-- Step 2: 2FA Verification -->
+      <form id="login-2fa-form" style="display:none; flex-direction:column; gap:12px;">
+        <div style="background:var(--green-50); padding:10px 12px; border-radius:8px; font-size:0.84rem; color:var(--green-900);" id="login-2fa-msg">
+          Enter your 6-digit 2FA verification code.
+        </div>
+        <div class="form-field">
+          <label>2FA Verification Code</label>
+          <input type="text" id="login-2fa-code" required maxlength="6" placeholder="6-digit code" />
+        </div>
+        <div id="login-2fa-error" style="color:var(--red-600); font-size:0.84rem; display:none;"></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Verify &amp; Enter Dashboard</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="backToAdminLogin()">← Back to Login</button>
+      </form>
+
+      <!-- Admin Password Recovery -->
+      <form id="admin-recovery-form" style="display:none; flex-direction:column; gap:12px;">
+        <h3 style="font-size:1rem; font-weight:700;">Recover Admin Password</h3>
+        <div class="form-field">
+          <label>Verified Business Gmail</label>
+          <div style="display:flex; gap:8px;">
+            <input type="email" id="rec-email" required placeholder="aksminimart.admin@gmail.com" style="flex:1;" />
+            <button type="button" class="btn btn-outline-green btn-sm" onclick="requestAdminRecoveryOtp()">Send OTP</button>
+          </div>
+          <div id="rec-otp-info" style="font-size:0.78rem; color:var(--green-700); margin-top:4px; display:none;"></div>
+        </div>
+        <div class="form-field">
+          <label>Recovery OTP</label>
+          <input type="text" id="rec-otp" required maxlength="6" placeholder="6-digit OTP" />
+        </div>
+        <div class="form-field">
+          <label>New Strong Password</label>
+          <input type="password" id="rec-new-pw" required placeholder="Min 8 chars, upper, lower, number, symbol" />
+        </div>
+        <div id="rec-error" style="color:var(--red-600); font-size:0.84rem; display:none;"></div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Reset Admin Password</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="backToAdminLogin()">← Back to Login</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Admin Shell -->
+  <div id="admin-shell" class="admin-layout" style="display:none;">
+    <aside class="admin-sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">AKS</div>
+        <span>AKS MiniMart</span>
+      </div>
+      <nav class="sidebar-nav" id="sidebar-nav">
+        <button class="sidebar-link active" data-section="dashboard">📊 Dashboard Overview</button>
+        <div class="sidebar-group-label">Products &amp; Inventory</div>
+        <button class="sidebar-link" data-section="scanner">📷 Barcode Scanner</button>
+        <button class="sidebar-link" data-section="products">📦 Products Catalog</button>
+        <button class="sidebar-link" data-section="inventory">📋 Inventory &amp; Alerts</button>
+        <button class="sidebar-link" data-section="suppliers">🚚 Suppliers &amp; Purchases</button>
+        <div class="sidebar-group-label">Operations &amp; Security</div>
+        <button class="sidebar-link" data-section="orders">🛒 Orders Management</button>
+        <button class="sidebar-link" data-section="staff" id="nav-staff-btn">👥 Staff &amp; Roles</button>
+        <button class="sidebar-link" data-section="audit">🛡️ Audit Logs</button>
+        <div style="margin-top:auto; padding-top:16px; border-top:1px solid rgba(255,255,255,0.08);">
+          <a href="/" class="sidebar-link" target="_blank">🌐 View Customer Website</a>
+          <button class="sidebar-link" id="logout-btn">🚪 Logout</button>
+        </div>
+      </nav>
+    </aside>
+
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div>
+          <h2 id="topbar-title" style="font-size:1.15rem; font-weight:700;">Dashboard Overview</h2>
+          <span id="topbar-subtitle" style="font-size:0.78rem; color:var(--slate-500);">AKS MiniMart Central Backend</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="badge badge-green" id="usb-wedge-indicator">⌨️ USB/BT Scanner Listening</span>
+          <span class="badge badge-blue" id="admin-role-badge">Super Admin</span>
+          <span id="admin-user-name" style="font-size:0.86rem; font-weight:600;"></span>
+        </div>
+      </header>
+
+      <main class="admin-content" id="admin-content"></main>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/lib/html5-qrcode.min.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

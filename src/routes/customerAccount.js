@@ -1,0 +1,158 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { db } = require('../db/schema');
+const { CUSTOMER_JWT_SECRET, authenticateCustomer } = require('../middleware/auth');
+const { validateStrongPassword } = require('../utils/security');
+
+const router = express.Router();
+router.use(authenticateCustomer);
+
+// Full Customer Account Dashboard data
+router.get('/dashboard', (req, res) => {
+  const cid = req.customer.id;
+  const addresses = db.prepare('SELECT * FROM customer_addresses WHERE customer_id = ? ORDER BY is_default DESC, id DESC').all(cid);
+  const orders = db.prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC').all(cid);
+  const itemsStmt = db.prepare('SELECT * FROM order_items WHERE order_id = ?');
+  const enrichedOrders = orders.map((o) => ({ ...o, items: itemsStmt.all(o.id) }));
+
+  const savedProducts = db.prepare(`
+    SELECT p.id, p.name, p.brand, p.selling_price, p.mrp, p.weight, p.weight_unit,
+           COALESCE(i.available_stock, 0) as available_stock,
+           (SELECT image_url FROM product_images WHERE product_id = p.id ORDER BY is_primary DESC LIMIT 1) as image_url
+    FROM customer_saved_products sp
+    JOIN products p ON p.id = sp.product_id
+    LEFT JOIN inventory i ON i.product_id = p.id
+    WHERE sp.customer_id = ? AND p.status = 'active'
+    ORDER BY sp.created_at DESC
+  `).all(cid);
+
+  const coupons = db.prepare('SELECT * FROM coupons WHERE is_active = 1').all();
+  const notifications = db.prepare('SELECT * FROM customer_notifications WHERE customer_id = ? ORDER BY created_at DESC LIMIT 30').all(cid);
+  const tickets = db.prepare('SELECT * FROM support_tickets WHERE customer_id = ? ORDER BY created_at DESC').all(cid);
+
+  res.json({
+    profile: {
+      id: req.customer.id,
+      full_name: req.customer.full_name,
+      email: req.customer.email,
+      mobile: req.customer.mobile,
+      auth_providers: JSON.parse(req.customer.auth_providers || '[]'),
+      email_verified: Boolean(req.customer.email_verified),
+      created_at: req.customer.created_at,
+    },
+    addresses,
+    orders: enrichedOrders,
+    saved_products: savedProducts,
+    coupons,
+    notifications,
+    support_tickets: tickets,
+  });
+});
+
+// Update profile
+router.patch('/profile', (req, res) => {
+  const { full_name, mobile } = req.body || {};
+  if (!full_name || String(full_name).trim().length < 2) {
+    return res.status(400).json({ error: 'Full name is required.' });
+  }
+  db.prepare('UPDATE customers SET full_name = ?, mobile = COALESCE(?, mobile), updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .run(String(full_name).trim(), mobile ? String(mobile).trim() : null, req.customer.id);
+  res.json({ ok: true });
+});
+
+// Addresses CRUD
+router.post('/addresses', (req, res) => {
+  const { label = 'Home', recipient_name, phone, delivery_location, address_line, pincode, is_default = false } = req.body || {};
+  if (!recipient_name || !phone || !delivery_location || !address_line) {
+    return res.status(400).json({ error: 'Recipient name, phone, area, and address are required.' });
+  }
+  if (is_default) {
+    db.prepare('UPDATE customer_addresses SET is_default = 0 WHERE customer_id = ?').run(req.customer.id);
+  }
+  const r = db.prepare(`
+    INSERT INTO customer_addresses (customer_id, label, recipient_name, phone, delivery_location, address_line, pincode, is_default)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(req.customer.id, label, recipient_name.trim(), phone.trim(), delivery_location, address_line.trim(), pincode || null, is_default ? 1 : 0);
+  res.status(201).json({ id: r.lastInsertRowid });
+});
+
+router.delete('/addresses/:id', (req, res) => {
+  db.prepare('DELETE FROM customer_addresses WHERE id = ? AND customer_id = ?').run(req.params.id, req.customer.id);
+  res.json({ ok: true });
+});
+
+// Toggle saved/wishlist product
+router.post('/saved-products/:productId', (req, res) => {
+  const existing = db.prepare('SELECT id FROM customer_saved_products WHERE customer_id = ? AND product_id = ?')
+    .get(req.customer.id, req.params.productId);
+  if (existing) {
+    db.prepare('DELETE FROM customer_saved_products WHERE id = ?').run(existing.id);
+    return res.json({ saved: false });
+  }
+  db.prepare('INSERT INTO customer_saved_products (customer_id, product_id) VALUES (?, ?)').run(req.customer.id, req.params.productId);
+  res.json({ saved: true });
+});
+
+// Support tickets
+router.post('/support', (req, res) => {
+  const { subject, message } = req.body || {};
+  if (!subject || !message) {
+    return res.status(400).json({ error: 'Subject and message are required.' });
+  }
+  const r = db.prepare('INSERT INTO support_tickets (customer_id, subject, message) VALUES (?, ?, ?)')
+    .run(req.customer.id, subject.trim(), message.trim());
+  res.status(201).json({ id: r.lastInsertRowid });
+});
+
+// Change password (invalidates old sessions & issues fresh token)
+router.post('/change-password', (req, res) => {
+  const { current_password, new_password, confirm_password } = req.body || {};
+  if (new_password !== confirm_password) {
+    return res.status(400).json({ error: 'New passwords do not match.' });
+  }
+  const pwCheck = validateStrongPassword(new_password);
+  if (!pwCheck.valid) {
+    return res.status(400).json({ error: pwCheck.error });
+  }
+
+  const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(req.customer.id);
+  if (customer.password_hash) {
+    if (!current_password || !bcrypt.compareSync(String(current_password), customer.password_hash)) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+  }
+
+  const hash = bcrypt.hashSync(String(new_password), 12);
+  const providers = new Set(JSON.parse(customer.auth_providers || '[]'));
+  providers.add('password');
+  const nextTv = customer.token_version + 1;
+
+  db.prepare('UPDATE customers SET password_hash = ?, auth_providers = ?, token_version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .run(hash, JSON.stringify([...providers]), nextTv, customer.id);
+
+  const token = jwt.sign(
+    { id: customer.id, email: customer.normalized_email, type: 'customer', tv: nextTv },
+    CUSTOMER_JWT_SECRET,
+    { expiresIn: '7d', audience: 'aks-customer' }
+  );
+  res.cookie('aks_customer_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 });
+  res.json({ ok: true, token, message: 'Password updated successfully.' });
+});
+
+// Delete account
+router.delete('/', (req, res) => {
+  db.prepare(`
+    UPDATE customers
+    SET is_active = 0,
+        deleted_at = CURRENT_TIMESTAMP,
+        token_version = token_version + 1,
+        google_sub = NULL,
+        password_hash = NULL
+    WHERE id = ?
+  `).run(req.customer.id);
+  res.clearCookie('aks_customer_token');
+  res.json({ ok: true, message: 'Your customer account has been deleted.' });
+});
+
+module.exports = router;

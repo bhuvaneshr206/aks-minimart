@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AKS MiniMart – Everything You Need, Delivered Fresh!</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2315803d'/><text x='16' y='21' font-size='13' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'>AKS</text></svg>" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/images/icon-192.png" />
+  <meta name="theme-color" content="#15803d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AKS MiniMart" />
+  <meta name="description" content="Shop fresh groceries, chicken, dairy, fruits, vegetables, juices, and snacks at AKS MiniMart with fast local delivery." />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header class="store-header">
+    <div class="header-top">
+      <a href="/" class="brand-logo" id="store-logo">
+        <div class="brand-mark">AKS</div>
+        <span>AKS MiniMart</span>
+      </a>
+
+      <div class="location-picker" title="Select Delivery Location">
+        <span>📍</span>
+        <select id="location-select" aria-label="Delivery location"></select>
+      </div>
+
+      <div class="search-box">
+        <span>🔍</span>
+        <input type="search" id="search-input" placeholder="Search products, brands, or barcode..." aria-label="Search products" />
+      </div>
+
+      <div class="header-actions">
+        <a href="/downloads/AKS-MiniMart.apk" download class="btn btn-secondary btn-sm" id="download-apk-link">📱 Android APK</a>
+        <a href="/account" class="btn btn-secondary btn-sm" id="customer-account-link">👤 Login / Account</a>
+        <a href="/admin" class="btn btn-outline-green btn-sm" id="admin-portal-link">Admin Dashboard</a>
+        <button class="cart-btn" id="open-cart-btn">
+          🛒 Cart <span class="cart-count" id="cart-count">0</span>
+        </button>
+      </div>
+    </div>
+
+    <nav class="nav-bar" aria-label="Product Categories">
+      <div class="nav-bar-inner" id="category-nav">
+        <button class="nav-pill active" data-category="all">All Categories</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="pwa-install-banner" style="display:none; background:#14532d; color:#ffffff; padding:12px 16px; border-radius:10px; margin-bottom:14px; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <img src="/images/icon-192.png" alt="AKS" style="width:36px; height:36px; border-radius:8px;" />
+        <div>
+          <strong style="font-size:0.95rem;">Install AKS MiniMart App</strong>
+          <div id="pwa-install-sub" style="font-size:0.78rem; opacity:0.9;">Add shortcut to your mobile home screen for 1-tap shopping</div>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn btn-sm" id="pwa-install-btn" style="background:#22c55e; color:#0f172a; font-weight:700;">Install Shortcut</button>
+        <button class="btn btn-sm" onclick="document.getElementById('pwa-install-banner').style.display='none'" style="color:#cbd5e1;">✕</button>
+      </div>
+    </div>
+    <div id="location-banner" style="display:none; background:#fef3c7; color:#92400e; padding:10px 16px; border-radius:8px; margin-bottom:16px; font-weight:600;"></div>
+
+    <section class="hero-banner">
+      <div class="hero-copy">
+        <h1>Everything You Need, Delivered Fresh!</h1>
+        <p>Your everyday essentials, farm-fresh chicken, dairy, fruits &amp; groceries — synced live from our store inventory.</p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn btn-primary" id="hero-shop-btn">Shop Now →</button>
+          <span class="badge badge-green" style="padding:8px 12px; font-size:0.82rem;">⚡ Live Stock &amp; Price Sync</span>
+        </div>
+      </div>
+      <div class="hero-media">
+        <img src="/images/hero-banner.jpg" alt="AKS MiniMart Fresh Groceries" />
+      </div>
+    </section>
+
+    <section>
+      <div class="section-header">
+        <h2 class="section-title">Shop by Category</h2>
+      </div>
+      <div class="category-grid" id="category-cards"></div>
+    </section>
+
+    <section id="catalog-section">
+      <div class="section-header">
+        <h2 class="section-title" id="catalog-heading">Popular Products</h2>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <select id="sort-select" style="padding:8px 12px; border:1px solid var(--slate-300); border-radius:8px; background:var(--white);">
+            <option value="popular">Sort: Popular</option>
+            <option value="newest">Sort: Newest Added</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+          </select>
+        </div>
+      </div>
+      <div class="product-grid" id="product-grid"></div>
+    </section>
+
+    <section class="promo-strip">
+      <div class="promo-card promo-green">
+        <div>
+          <div style="font-size:1.05rem;">Free Delivery</div>
+          <div style="font-size:0.84rem; opacity:0.9;">On Orders Above ₹499</div>
+        </div>
+        <span style="font-size:1.8rem;">🛵</span>
+      </div>
+      <div class="promo-card promo-amber">
+        <div>
+          <div style="font-size:1.05rem;">Fresh &amp; Healthy Always!</div>
+          <div style="font-size:0.84rem; opacity:0.95;">Daily farm &amp; dairy arrivals</div>
+        </div>
+        <span style="font-size:1.8rem;">🥗</span>
+      </div>
+      <div class="promo-card promo-dark">
+        <div>
+          <div style="font-size:1.05rem;">Big Savings, Great Offers</div>
+          <div style="font-size:0.84rem; opacity:0.9;">Instant MRP discounts</div>
+        </div>
+        <span style="font-size:1.8rem;">🏷️</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Cart Slide-Over Drawer -->
+  <div class="drawer-overlay" id="cart-drawer-overlay">
+    <div class="cart-drawer">
+      <div style="padding:18px 20px; border-bottom:1px solid var(--slate-200); display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="font-size:1.1rem; font-weight:700;">Your Shopping Cart</h3>
+        <button id="close-cart-btn" style="font-size:1.3rem; color:var(--slate-500);">✕</button>
+      </div>
+      <div id="cart-items-list" style="flex:1; overflow-y:auto; padding:16px 20px;"></div>
+      <div style="padding:18px 20px; border-top:1px solid var(--slate-200); background:var(--slate-100);">
+        <div style="display:flex; justify-content:space-between; margin-bottom:6px; font-size:0.9rem;">
+          <span>Subtotal</span>
+          <strong id="cart-subtotal">₹0.00</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:10px; font-size:0.88rem; color:var(--slate-600);">
+          <span>Delivery Fee</span>
+          <span id="cart-delivery">₹0.00</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; margin-bottom:14px; font-size:1.05rem; font-weight:800;">
+          <span>Total</span>
+          <span id="cart-total">₹0.00</span>
+        </div>
+        <button class="btn btn-primary" id="proceed-checkout-btn" style="width:100%;">Proceed to Checkout →</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Product Details Modal -->
+  <div class="overlay" id="product-modal-overlay">
+    <div class="modal-card" id="product-modal-content"></div>
+  </div>
+
+  <!-- Checkout Modal -->
+  <div class="overlay" id="checkout-modal-overlay">
+    <div class="modal-card" style="max-width:500px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <h3 style="font-size:1.15rem; font-weight:700;">Checkout – AKS MiniMart</h3>
+        <button id="close-checkout-btn" style="font-size:1.25rem; color:var(--slate-500);">✕</button>
+      </div>
+      <form id="checkout-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div>
+          <label style="display:block; font-size:0.84rem; font-weight:600; margin-bottom:4px;">Full Name *</label>
+          <input type="text" id="cust-name" required placeholder="e.g. Rahul K" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+        </div>
+        <div>
+          <label style="display:block; font-size:0.84rem; font-weight:600; margin-bottom:4px;">Mobile Number *</label>
+          <input type="tel" id="cust-phone" required placeholder="e.g. 9840012345" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+        </div>
+        <div>
+          <label style="display:block; font-size:0.84rem; font-weight:600; margin-bottom:4px;">Delivery Area</label>
+          <input type="text" id="cust-location" readonly style="width:100%; padding:9px 12px; border:1px solid var(--slate-200); border-radius:8px; background:var(--slate-100);" />
+        </div>
+        <div>
+          <label style="display:block; font-size:0.84rem; font-weight:600; margin-bottom:4px;">Delivery Address *</label>
+          <textarea id="cust-address" required rows="2" placeholder="Door no, street, landmark..." style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;"></textarea>
+        </div>
+        <div id="checkout-summary" style="background:var(--green-50); padding:12px; border-radius:8px; font-size:0.88rem;"></div>
+        <button type="submit" class="btn btn-primary" id="place-order-btn" style="width:100%;">Place Order (Backend Verified)</button>
+      </form>
+      <div id="order-confirmation" style="display:none; text-align:center; padding:16px 0;"></div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/js/store.js"></script>
+</body>
+</html>

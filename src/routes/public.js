@@ -1,0 +1,298 @@
+const express = require('express');
+const { db } = require('../db/schema');
+const { optionalCustomer } = require('../middleware/auth');
+const { broadcastEvent } = require('../services/events');
+
+const router = express.Router();
+
+// Public categories
+router.get('/categories', (req, res) => {
+  const categories = db.prepare(`
+    SELECT c.id, c.name, c.slug, c.description, c.image_url, c.sort_order,
+           COUNT(CASE WHEN p.status = 'active' THEN 1 END) as active_product_count
+    FROM categories c
+    LEFT JOIN products p ON p.category_id = c.id
+    WHERE c.is_active = 1
+    GROUP BY c.id
+    ORDER BY c.sort_order ASC, c.name ASC
+  `).all();
+  res.json({ categories });
+});
+
+// Public service areas
+router.get('/service-areas', (req, res) => {
+  const areas = db.prepare('SELECT id, name, pincode, status, delivery_radius_km FROM service_areas ORDER BY id ASC').all();
+  res.json({ service_areas: areas });
+});
+
+// Public active product catalog (NEVER exposes purchase_price or supplier info)
+router.get('/catalog', (req, res) => {
+  const { category, search, sort = 'popular', location = 'Chennai Central' } = req.query;
+
+  let where = [`p.status = 'active'`];
+  const params = [];
+
+  if (category && category !== 'all') {
+    where.push(`(c.slug = ? OR c.id = ?)`);
+    params.push(category, category);
+  }
+
+  if (search && String(search).trim()) {
+    const q = `%${String(search).trim()}%`;
+    where.push(`(p.name LIKE ? OR p.brand LIKE ? OR p.description LIKE ? OR p.primary_barcode LIKE ?)`);
+    params.push(q, q, q, q);
+  }
+
+  let orderBy = 'i.sold_quantity DESC, p.created_at DESC';
+  if (sort === 'price_asc') orderBy = 'p.selling_price ASC';
+  else if (sort === 'price_desc') orderBy = 'p.selling_price DESC';
+  else if (sort === 'newest') orderBy = 'p.created_at DESC';
+
+  const rows = db.prepare(`
+    SELECT p.id, p.name, p.slug, p.brand, p.primary_barcode, p.description,
+           p.category_id, c.name as category_name, c.slug as category_slug,
+           p.weight, p.weight_unit, p.packaging_type,
+           p.selling_price, p.mrp, p.discount_type, p.discount_value, p.offer_price,
+           p.available_locations, p.updated_at,
+           COALESCE(i.available_stock, 0) as available_stock,
+           COALESCE(i.min_stock_level, 10) as min_stock_level,
+           COALESCE(i.stock_unit, 'Piece') as stock_unit,
+           (SELECT image_url FROM product_images WHERE product_id = p.id ORDER BY is_primary DESC, sort_order ASC LIMIT 1) as image_url
+    FROM products p
+    LEFT JOIN categories c ON c.id = p.category_id
+    LEFT JOIN inventory i ON i.product_id = p.id
+    WHERE ${where.join(' AND ')}
+    ORDER BY ${orderBy}
+  `).all(...params);
+
+  const area = db.prepare('SELECT status FROM service_areas WHERE name = ?').get(location);
+  const locationServiceable = area ? area.status === 'active' : true;
+
+  const products = rows.map((r) => {
+    let locs = ['all'];
+    try {
+      locs = JSON.parse(r.available_locations || '["all"]');
+    } catch (_) {
+      locs = ['all'];
+    }
+    const availableForLocation = locationServiceable && (locs.includes('all') || locs.includes(location));
+    return {
+      ...r,
+      available_for_location: availableForLocation,
+      in_stock: r.available_stock > 0,
+      low_stock: r.available_stock > 0 && r.available_stock <= r.min_stock_level,
+    };
+  });
+
+  res.json({ products, location, location_serviceable: locationServiceable });
+});
+
+// Public product details + variants + related products
+router.get('/products/:id', (req, res) => {
+  const product = db.prepare(`
+    SELECT p.id, p.name, p.slug, p.brand, p.primary_barcode, p.description,
+           p.category_id, c.name as category_name, c.slug as category_slug,
+           p.subcategory_id, sc.name as subcategory_name,
+           p.weight, p.weight_unit, p.packaging_type, p.manufacturer, p.ingredients,
+           p.selling_price, p.mrp, p.discount_type, p.discount_value, p.offer_price,
+           p.available_locations, p.updated_at,
+           COALESCE(i.available_stock, 0) as available_stock,
+           COALESCE(i.min_stock_level, 10) as min_stock_level,
+           COALESCE(i.stock_unit, 'Piece') as stock_unit
+    FROM products p
+    LEFT JOIN categories c ON c.id = p.category_id
+    LEFT JOIN subcategories sc ON sc.id = p.subcategory_id
+    LEFT JOIN inventory i ON i.product_id = p.id
+    WHERE p.id = ? AND p.status = 'active'
+  `).get(req.params.id);
+
+  if (!product) {
+    return res.status(404).json({ error: 'Product not found or currently unavailable.' });
+  }
+
+  const images = db.prepare('SELECT id, image_url, is_primary FROM product_images WHERE product_id = ? ORDER BY is_primary DESC, sort_order ASC').all(product.id);
+  const variants = db.prepare('SELECT id, variant_name, weight, unit, selling_price, mrp, stock_quantity FROM product_variants WHERE product_id = ? AND is_active = 1').all(product.id);
+  const related = db.prepare(`
+    SELECT p.id, p.name, p.brand, p.weight, p.weight_unit, p.selling_price, p.mrp, p.discount_type, p.discount_value,
+           COALESCE(i.available_stock, 0) as available_stock,
+           (SELECT image_url FROM product_images WHERE product_id = p.id ORDER BY is_primary DESC, sort_order ASC LIMIT 1) as image_url
+    FROM products p
+    LEFT JOIN inventory i ON i.product_id = p.id
+    WHERE p.category_id = ? AND p.id != ? AND p.status = 'active'
+    LIMIT 4
+  `).all(product.category_id, product.id);
+
+  res.json({ product: { ...product, images, variants }, related });
+});
+
+// Place order (backend is the sole authority for price and stock!)
+router.post('/orders', optionalCustomer, (req, res) => {
+  const { customer_name, customer_phone, delivery_location, delivery_address, items, payment_method = 'COD' } = req.body || {};
+
+  if (!customer_name || !customer_phone || !delivery_location || !delivery_address) {
+    return res.status(400).json({ error: 'Customer name, phone, delivery location, and address are required.' });
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Cart is empty.' });
+  }
+
+  const area = db.prepare('SELECT * FROM service_areas WHERE name = ?').get(delivery_location);
+  if (area && area.status !== 'active') {
+    return res.status(400).json({ error: `Delivery to ${delivery_location} is currently ${area.status.replace('_', ' ')}.` });
+  }
+
+  const placeOrderTx = db.transaction(() => {
+    let subtotal = 0;
+    const verifiedItems = [];
+
+    for (const item of items) {
+      const qty = parseInt(item.quantity, 10);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        throw new Error('Invalid item quantity.');
+      }
+
+      const prod = db.prepare(`
+        SELECT p.id, p.name, p.selling_price, p.mrp, p.status,
+               i.available_stock, i.total_stock, i.sold_quantity
+        FROM products p
+        JOIN inventory i ON i.product_id = p.id
+        WHERE p.id = ?
+      `).get(item.product_id);
+
+      if (!prod || prod.status !== 'active') {
+        throw new Error(`Product "${item.name || item.product_id}" is no longer available for purchase.`);
+      }
+
+      if (prod.available_stock < qty) {
+        throw new Error(`Insufficient stock for "${prod.name}". Only ${prod.available_stock} left.`);
+      }
+
+      let unitPrice = prod.selling_price;
+      let mrp = prod.mrp;
+      let variantId = null;
+
+      if (item.variant_id) {
+        const variant = db.prepare('SELECT * FROM product_variants WHERE id = ? AND product_id = ? AND is_active = 1').get(item.variant_id, prod.id);
+        if (variant) {
+          unitPrice = variant.selling_price;
+          mrp = variant.mrp;
+          variantId = variant.id;
+        }
+      }
+
+      const lineTotal = Math.round(unitPrice * qty * 100) / 100;
+      subtotal += lineTotal;
+
+      verifiedItems.push({
+        product_id: prod.id,
+        variant_id: variantId,
+        product_name: prod.name,
+        unit_price: unitPrice,
+        mrp,
+        quantity: qty,
+        line_total: lineTotal,
+        prev_stock: prod.available_stock,
+      });
+    }
+
+    const deliveryFee = subtotal >= 499 ? 0 : 30;
+    const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
+    const orderNumber = 'ORD-2027-' + String(Math.floor(100000 + Math.random() * 900000));
+
+    const orderRes = db.prepare(`
+      INSERT INTO orders (order_number, customer_id, customer_name, customer_phone, delivery_location, delivery_address, subtotal, delivery_fee, total_amount, payment_method, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+    `).run(orderNumber, req.customer ? req.customer.id : null, customer_name.trim(), customer_phone.trim(), delivery_location, delivery_address.trim(), subtotal, deliveryFee, totalAmount, payment_method);
+
+    const orderId = orderRes.lastInsertRowid;
+
+    const insertItem = db.prepare(`
+      INSERT INTO order_items (order_id, product_id, variant_id, product_name, unit_price, mrp, quantity, line_total)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const updateInv = db.prepare(`
+      UPDATE inventory
+      SET available_stock = available_stock - ?,
+          total_stock = total_stock - ?,
+          sold_quantity = sold_quantity + ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE product_id = ? AND available_stock >= ?
+    `);
+
+    const insertMovement = db.prepare(`
+      INSERT INTO stock_movements (product_id, movement_type, quantity, previous_stock, new_stock, reference_type, reference_id, notes)
+      VALUES (?, 'sale', ?, ?, ?, 'order', ?, ?)
+    `);
+
+    for (const vi of verifiedItems) {
+      insertItem.run(orderId, vi.product_id, vi.variant_id, vi.product_name, vi.unit_price, vi.mrp, vi.quantity, vi.line_total);
+      const invRes = updateInv.run(vi.quantity, vi.quantity, vi.quantity, vi.product_id, vi.quantity);
+      if (invRes.changes === 0) {
+        throw new Error(`Stock changed for "${vi.product_name}" during checkout. Please try again.`);
+      }
+      insertMovement.run(vi.product_id, -vi.quantity, vi.prev_stock, vi.prev_stock - vi.quantity, orderNumber, `Customer order ${orderNumber}`);
+    }
+
+    return {
+      id: orderId,
+      order_number: orderNumber,
+      subtotal,
+      delivery_fee: deliveryFee,
+      total_amount: totalAmount,
+      status: 'placed',
+      items: verifiedItems,
+    };
+  });
+
+  try {
+    const order = placeOrderTx();
+    broadcastEvent('stock_updated', { order_number: order.order_number });
+    res.status(201).json({ order });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Cancel order & restore stock
+router.post('/orders/:orderNumber/cancel', (req, res) => {
+  const cancelTx = db.transaction(() => {
+    const order = db.prepare('SELECT * FROM orders WHERE order_number = ?').get(req.params.orderNumber);
+    if (!order) throw new Error('Order not found.');
+    if (!['placed', 'preparing'].includes(order.status)) {
+      throw new Error(`Cannot cancel order in "${order.status}" status.`);
+    }
+
+    const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
+    for (const item of items) {
+      const inv = db.prepare('SELECT available_stock FROM inventory WHERE product_id = ?').get(item.product_id);
+      const prev = inv ? inv.available_stock : 0;
+      db.prepare(`
+        UPDATE inventory
+        SET available_stock = available_stock + ?,
+            total_stock = total_stock + ?,
+            sold_quantity = MAX(0, sold_quantity - ?),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE product_id = ?
+      `).run(item.quantity, item.quantity, item.quantity, item.product_id);
+
+      db.prepare(`
+        INSERT INTO stock_movements (product_id, movement_type, quantity, previous_stock, new_stock, reference_type, reference_id, notes)
+        VALUES (?, 'return', ?, ?, ?, 'order_cancel', ?, ?)
+      `).run(item.product_id, item.quantity, prev, prev + item.quantity, order.order_number, `Order ${order.order_number} cancelled`);
+    }
+
+    db.prepare(`UPDATE orders SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(order.id);
+    return order.order_number;
+  });
+
+  try {
+    const orderNumber = cancelTx();
+    broadcastEvent('stock_updated', { order_number: orderNumber });
+    res.json({ ok: true, order_number: orderNumber, status: 'cancelled' });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+module.exports = router;
