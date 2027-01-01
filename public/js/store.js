@@ -462,56 +462,61 @@ async function setMapPin(lat, lng, extraPostInfo = null) {
 
 window.lookupPincodeAndPinMap = async () => {
   const pinInput = document.getElementById('cust-pincode');
-  const pin = (pinInput ? pinInput.value : '').replace(/\D/g, '').trim();
-  if (pin.length !== 6) {
-    return showToast('Please enter a valid 6-digit Pin Code.', 'warning');
+  const raw = (pinInput ? pinInput.value : '').trim();
+  if (!raw || raw.length < 3) {
+    return showToast('Enter a 6-digit Pin Code or Village / Town name.', 'warning');
   }
   const coordsEl = document.getElementById('map-pin-coords');
-  if (coordsEl) coordsEl.textContent = `Looking up Pin Code ${pin}...`;
+  const isPin = /^\d{6}$/.test(raw);
+  if (coordsEl) coordsEl.textContent = `Searching "${raw}" on map...`;
 
-  let postInfo = { pincode: pin, name: '', district: '', state: '' };
-  try {
-    const poRes = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
-    if (poRes.ok) {
-      const poData = await poRes.json();
-      const offices = poData && poData[0] && poData[0].PostOffice;
-      if (Array.isArray(offices) && offices.length > 0) {
-        const po = offices[0];
-        postInfo = {
-          pincode: pin,
-          name: `${po.Name} Post`,
-          district: po.District || '',
-          state: po.State || '',
-        };
-        const locInput = document.getElementById('cust-location');
-        const addrInput = document.getElementById('cust-address');
-        if (locInput) locInput.value = `${po.Name}, ${po.Block || po.District}, PIN ${pin}`;
-        if (addrInput && !addrInput.value) {
-          addrInput.value = `${po.Name} Post, ${po.Block || ''}, ${po.District}, ${po.State} - ${pin}`.replace(/,\s*,/g, ',');
+  let postInfo = { pincode: isPin ? raw : '', name: '' };
+  if (isPin) {
+    try {
+      const poRes = await fetch(`https://api.postalpincode.in/pincode/${raw}`);
+      if (poRes.ok) {
+        const poData = await poRes.json();
+        const offices = poData && poData[0] && poData[0].PostOffice;
+        if (Array.isArray(offices) && offices.length > 0) {
+          const po = offices[0];
+          postInfo = { pincode: raw, name: `${po.Name} Post` };
+          const locInput = document.getElementById('cust-location');
+          const addrInput = document.getElementById('cust-address');
+          if (locInput) locInput.value = `${po.Name}, ${po.Block || po.District}, PIN ${raw}`;
+          if (addrInput && !addrInput.value) {
+            addrInput.value = `${po.Name} Post, ${po.Block || ''}, ${po.District}, ${po.State} - ${raw}`.replace(/,\s*,/g, ',');
+          }
         }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
 
   try {
-    const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(pin)}&country=India&format=jsonv2&limit=1`);
+    const searchUrl = isPin
+      ? `https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(raw)}&country=India&format=jsonv2&limit=1`
+      : `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=1`;
+    const nomRes = await fetch(searchUrl);
     if (nomRes.ok) {
       const places = await nomRes.json();
       if (Array.isArray(places) && places.length > 0) {
-        const lat = parseFloat(places[0].lat);
-        const lon = parseFloat(places[0].lon);
+        const place = places[0];
+        const lat = parseFloat(place.lat);
+        const lon = parseFloat(place.lon);
+        if (!isPin && !postInfo.name) {
+          postInfo.name = raw;
+        }
         await setMapPin(lat, lon, postInfo);
-        showToast(`Pinned ${postInfo.name || 'Pin Code ' + pin} on map!`);
+        showToast(`Pinned ${place.name || raw} on map!`);
         return;
       }
     }
   } catch (_) {}
 
-  if (postInfo.name) {
-    if (coordsEl) coordsEl.textContent = `Found ${postInfo.name}, ${postInfo.district} (${pin}) — Tap map to refine 📍`;
-    showToast(`Auto-filled ${postInfo.name} (${pin})!`);
+  if (postInfo.name && isPin) {
+    if (coordsEl) coordsEl.textContent = `Found ${postInfo.name} (${raw}) — Tap map to refine 📍`;
+    showToast(`Auto-filled ${postInfo.name} (${raw})!`);
   } else {
-    showToast('Could not locate Pin Code on map. Tap the map to pin.', 'warning');
+    showToast(`Could not find "${raw}" on map. Try another spelling or 6-digit Pin Code.`, 'warning');
   }
 };
 
@@ -521,8 +526,8 @@ function initDeliveryMap() {
   if (!mapEl) return;
 
   if (!deliveryMap) {
-    const startLat = state.pinnedLat || 11.0168;
-    const startLng = state.pinnedLng || 76.9558;
+    const startLat = state.pinnedLat || 11.4547;
+    const startLng = state.pinnedLng || 77.4422;
     deliveryMap = L.map('delivery-map').setView([startLat, startLng], 13);
     const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
@@ -867,8 +872,13 @@ window.openCustomerCareModal = () => {
   const pinEl = document.getElementById('cust-pincode');
   if (pinEl) {
     pinEl.addEventListener('input', (e) => {
-      const digits = e.target.value.replace(/\D/g, '');
-      if (digits.length === 6) {
+      if (/^\d{6}$/.test(e.target.value.trim())) {
+        lookupPincodeAndPinMap();
+      }
+    });
+    pinEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
         lookupPincodeAndPinMap();
       }
     });

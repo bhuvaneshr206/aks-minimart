@@ -284,7 +284,7 @@ window.switchAccTab = (tab) => {
           <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 Location ON (Auto-Fill)</button>
         </div>
         <div style="display:flex; gap:8px; margin-bottom:8px;">
-          <input type="text" id="a-pincode" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit Pin Code (auto-fills Village & Post)" style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+          <input type="text" id="a-pincode" placeholder="Enter Pin Code or Village / Town (e.g. Gopichettipalayam)" style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
           <button type="button" class="btn btn-secondary btn-sm" onclick="lookupAccPincode()">Find 📍</button>
         </div>
         <div id="acc-address-map" style="height:210px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
@@ -694,7 +694,7 @@ function initAccAddressMap() {
     accMap = null;
     accMarker = null;
   }
-  accMap = L.map('acc-address-map').setView([11.0168, 76.9558], 13);
+  accMap = L.map('acc-address-map').setView([11.4547, 77.4422], 13);
   const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenStreetMap',
     maxZoom: 19,
@@ -735,36 +735,44 @@ window.useAccGpsLocation = () => {
 
 window.lookupAccPincode = async () => {
   const pinInput = document.getElementById('a-pincode');
-  const pin = (pinInput ? pinInput.value : '').replace(/\D/g, '').trim();
-  if (pin.length !== 6) return showToast('Enter a valid 6-digit Pin Code.', 'warning');
-  let postInfo = { pincode: pin, name: '' };
-  try {
-    const poRes = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
-    if (poRes.ok) {
-      const poData = await poRes.json();
-      const offices = poData && poData[0] && poData[0].PostOffice;
-      if (Array.isArray(offices) && offices.length > 0) {
-        const po = offices[0];
-        postInfo = { pincode: pin, name: `${po.Name} Post` };
-        const locInput = document.getElementById('a-loc');
-        const lineInput = document.getElementById('a-line');
-        if (locInput) locInput.value = `${po.Name}, ${po.Block || po.District}, PIN ${pin}`;
-        if (lineInput && !lineInput.value) {
-          lineInput.value = `${po.Name} Post, ${po.Block || ''}, ${po.District}, ${po.State} - ${pin}`.replace(/,\s*,/g, ',');
+  const raw = (pinInput ? pinInput.value : '').trim();
+  if (!raw || raw.length < 3) return showToast('Enter a 6-digit Pin Code or Village / Town name.', 'warning');
+  const isPin = /^\d{6}$/.test(raw);
+  let postInfo = { pincode: isPin ? raw : '', name: '' };
+  if (isPin) {
+    try {
+      const poRes = await fetch(`https://api.postalpincode.in/pincode/${raw}`);
+      if (poRes.ok) {
+        const poData = await poRes.json();
+        const offices = poData && poData[0] && poData[0].PostOffice;
+        if (Array.isArray(offices) && offices.length > 0) {
+          const po = offices[0];
+          postInfo = { pincode: raw, name: `${po.Name} Post` };
+          const locInput = document.getElementById('a-loc');
+          const lineInput = document.getElementById('a-line');
+          if (locInput) locInput.value = `${po.Name}, ${po.Block || po.District}, PIN ${raw}`;
+          if (lineInput && !lineInput.value) {
+            lineInput.value = `${po.Name} Post, ${po.Block || ''}, ${po.District}, ${po.State} - ${raw}`.replace(/,\s*,/g, ',');
+          }
         }
       }
-    }
-  } catch (_) {}
+    } catch (_) {}
+  }
   try {
-    const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(pin)}&country=India&format=jsonv2&limit=1`);
+    const searchUrl = isPin
+      ? `https://nominatim.openstreetmap.org/search?postalcode=${encodeURIComponent(raw)}&country=India&format=jsonv2&limit=1`
+      : `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(raw)}&countrycodes=in&format=jsonv2&addressdetails=1&limit=1`;
+    const nomRes = await fetch(searchUrl);
     if (nomRes.ok) {
       const places = await nomRes.json();
       if (Array.isArray(places) && places.length > 0) {
+        if (!isPin && !postInfo.name) postInfo.name = raw;
         await setAccMapPin(parseFloat(places[0].lat), parseFloat(places[0].lon), postInfo);
-        showToast(`Pinned ${postInfo.name || 'Pin Code ' + pin} on map!`);
+        showToast(`Pinned ${places[0].name || raw} on map!`);
         return;
       }
     }
   } catch (_) {}
-  if (postInfo.name) showToast(`Auto-filled ${postInfo.name} (${pin})!`);
+  if (postInfo.name && isPin) showToast(`Auto-filled ${postInfo.name} (${raw})!`);
+  else showToast(`Could not find "${raw}" on map. Try another spelling or Pin Code.`, 'warning');
 };
