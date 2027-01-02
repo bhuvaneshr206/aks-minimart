@@ -1792,7 +1792,10 @@ async function renderProductsSection() {
 
   document.getElementById('quick-add-product-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    submitQuickProduct('active');
+    // Inventory managers can create products but cannot publish them. Save as
+    // draft for store-manager approval instead of sending a request that is
+    // guaranteed to fail with 403.
+    submitQuickProduct(can('products:publish') ? 'active' : 'draft');
   });
 }
 
