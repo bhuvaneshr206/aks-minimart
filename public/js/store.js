@@ -1036,13 +1036,15 @@ window.openCustomerCareModal = () => {
 };
 
 (async function init() {
-  await loadBrandSettings();
-  await refreshCustomerHeader();
-  await loadFrontOffers();
-  await loadServiceAreas();
-  await loadCategories();
-  await loadCatalog();
   renderCart();
+  await Promise.all([
+    loadBrandSettings(),
+    refreshCustomerHeader(),
+    loadFrontOffers(),
+    loadServiceAreas(),
+    loadCategories(),
+    loadCatalog(),
+  ]);
   connectSSE();
   const params = new URLSearchParams(window.location.search);
   if (params.get('checkout') === '1' && state.cart.length > 0) {
