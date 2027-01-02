@@ -453,6 +453,132 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------------- 1. DASHBOARD ----------------
+function buildDashboardHtml(data) {
+  const os = data.orderStats || { total_orders: 0, delivered_orders: 0, total_revenue: 0, avg_order_value: 0 };
+  const ps = data.productStats || { active_products: 0, total_products: 0, draft_products: 0 };
+  const lowAlerts = data.lowStockAlerts || [];
+  const recent = data.recentOrders || [];
+
+  return `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Orders</div>
+        <div class="kpi-value">${os.total_orders}</div>
+        <span class="badge badge-green">${os.delivered_orders} Delivered</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Revenue</div>
+        <div class="kpi-value">${fmtINR(os.total_revenue)}</div>
+        <span class="badge badge-blue">Avg Order: ${fmtINR(os.avg_order_value)}</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Registered Customers</div>
+        <div class="kpi-value">${data.customerCount || 0}</div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('customers')">View CRM</button>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Customer Care Tickets</div>
+        <div class="kpi-value" style="color:${data.openTicketsCount ? 'var(--amber-500)' : 'var(--green-700)'};">${data.openTicketsCount || 0} Open</div>
+        <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('support')">Open Support Desk</button>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Products</div>
+        <div class="kpi-value">${ps.active_products} / ${ps.total_products}</div>
+        <span class="badge badge-amber">${ps.draft_products} Drafts Pending</span>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Low Stock Alerts</div>
+        <div class="kpi-value" style="color:${lowAlerts.length ? 'var(--red-600)' : 'var(--green-700)'};">${lowAlerts.length}</div>
+        <button class="btn btn-outline-green btn-sm" style="margin-top:6px;" onclick="navigateTo('scanner')">Open Barcode Scanner</button>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:20px;">
+      <div class="panel">
+        <div class="panel-header"><h3 class="panel-title">Payment Method Breakdown</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('payments')">QR Settings</button></div>
+        ${(data.paymentBreakdown || []).length === 0 ? '<p style="color:var(--slate-500);">No orders yet.</p>' : (data.paymentBreakdown || []).map((pb) => {
+          const pct = os.total_revenue > 0 ? Math.round((pb.amount / os.total_revenue) * 100) : 0;
+          return `
+            <div style="margin-bottom:10px;">
+              <div style="display:flex; justify-content:space-between; font-size:0.84rem; margin-bottom:4px;">
+                <strong>${pb.method} (${pb.count})</strong>
+                <span>${fmtINR(pb.amount)} (${pct}%)</span>
+              </div>
+              <div style="height:8px; background:var(--slate-100); border-radius:999px; overflow:hidden;">
+                <div style="height:100%; width:${pct}%; background:var(--green-600);"></div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><h3 class="panel-title">Top Selling Products</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('products')">Catalog</button></div>
+        <table>
+          <thead><tr><th>Product</th><th>Price</th><th>Sold</th><th>Stock</th></tr></thead>
+          <tbody>
+            ${(data.topProducts || []).length === 0 ? '<tr><td colspan="4" style="color:var(--slate-500); text-align:center;">No products yet.</td></tr>' : (data.topProducts || []).map((tp) => `
+              <tr>
+                <td><strong>${tp.name}</strong></td>
+                <td>${fmtINR(tp.selling_price)}</td>
+                <td><span class="badge badge-green">${tp.sold_quantity}</span></td>
+                <td>${tp.available_stock}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px;">
+      <div class="panel">
+        <div class="panel-header">
+          <h3 class="panel-title">Recent Orders</h3>
+          <button class="btn btn-secondary btn-sm" onclick="navigateTo('orders')">View All</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              ${recent.length === 0 ? '<tr><td colspan="4" style="color:var(--slate-500); text-align:center;">No orders yet.</td></tr>' : recent.map((o) => `
+                <tr>
+                  <td><strong>${o.order_number}</strong></td>
+                  <td>${o.customer_name}</td>
+                  <td>${fmtINR(o.total_amount)}</td>
+                  <td><span class="badge badge-green">${o.status.replace(/_/g, ' ')}</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <h3 class="panel-title">Low Stock Alerts</h3>
+          <button class="btn btn-secondary btn-sm" onclick="navigateTo('inventory')">Manage Stock</button>
+        </div>
+        ${lowAlerts.length === 0 ? '<p style="color:var(--slate-500);">All stock levels are healthy.</p>' : `
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            ${lowAlerts.map((a) => `
+              <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border:1px solid var(--red-100); background:#fff5f5; border-radius:8px;">
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <img src="${a.primary_image || '/images/cat-minimart.png'}" style="width:36px; height:36px; object-fit:contain; border-radius:6px;" />
+                  <div>
+                    <div style="font-weight:600; font-size:0.88rem;">${a.name}</div>
+                    <div style="font-size:0.76rem; color:var(--slate-500);">Min level: ${a.min_stock_level} ${a.stock_unit}</div>
+                  </div>
+                </div>
+                <span class="badge badge-red">${a.available_stock} left</span>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    </div>
+  `;
+}
+
 async function renderDashboard() {
   const el = document.getElementById('admin-content');
   if (!adminState.dashboardCache) {
@@ -461,136 +587,27 @@ async function renderDashboard() {
       if (cached) adminState.dashboardCache = JSON.parse(cached);
     } catch (_) {}
   }
-  if (!adminState.dashboardCache) {
-    el.innerHTML = '<p>Loading dashboard...</p>';
+  if (adminState.dashboardCache) {
+    el.innerHTML = buildDashboardHtml(adminState.dashboardCache);
+  } else {
+    el.innerHTML = '<div class="panel"><p style="color:var(--slate-500);">Loading dashboard overview...</p></div>';
   }
   try {
     const data = await api('/api/admin/dashboard');
     adminState.dashboardCache = data;
     try { localStorage.setItem('aks_admin_dash_cache', JSON.stringify(data)); } catch (_) {}
-    const os = data.orderStats;
-    const ps = data.productStats;
-
-    el.innerHTML = `
-      <div class="kpi-grid">
-        <div class="kpi-card">
-          <div class="kpi-label">Total Orders</div>
-          <div class="kpi-value">${os.total_orders}</div>
-          <span class="badge badge-green">${os.delivered_orders} Delivered</span>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Total Revenue</div>
-          <div class="kpi-value">${fmtINR(os.total_revenue)}</div>
-          <span class="badge badge-blue">Avg Order: ${fmtINR(os.avg_order_value)}</span>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Registered Customers</div>
-          <div class="kpi-value">${data.customerCount || 0}</div>
-          <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('customers')">View CRM</button>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Customer Care Tickets</div>
-          <div class="kpi-value" style="color:${data.openTicketsCount ? 'var(--amber-500)' : 'var(--green-700)'};">${data.openTicketsCount || 0} Open</div>
-          <button class="btn btn-secondary btn-sm" style="margin-top:6px;" onclick="navigateTo('support')">Open Support Desk</button>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Active Products</div>
-          <div class="kpi-value">${ps.active_products} / ${ps.total_products}</div>
-          <span class="badge badge-amber">${ps.draft_products} Drafts Pending</span>
-        </div>
-        <div class="kpi-card">
-          <div class="kpi-label">Low Stock Alerts</div>
-          <div class="kpi-value" style="color:${data.lowStockAlerts.length ? 'var(--red-600)' : 'var(--green-700)'};">${data.lowStockAlerts.length}</div>
-          <button class="btn btn-outline-green btn-sm" style="margin-top:6px;" onclick="navigateTo('scanner')">Open Barcode Scanner</button>
-        </div>
-      </div>
-
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:20px;">
-        <div class="panel">
-          <div class="panel-header"><h3 class="panel-title">Payment Method Breakdown</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('payments')">QR Settings</button></div>
-          ${(data.paymentBreakdown || []).length === 0 ? '<p style="color:var(--slate-500);">No orders yet.</p>' : (data.paymentBreakdown || []).map((pb) => {
-            const pct = os.total_revenue > 0 ? Math.round((pb.amount / os.total_revenue) * 100) : 0;
-            return `
-              <div style="margin-bottom:10px;">
-                <div style="display:flex; justify-content:space-between; font-size:0.84rem; margin-bottom:4px;">
-                  <strong>${pb.method} (${pb.count})</strong>
-                  <span>${fmtINR(pb.amount)} (${pct}%)</span>
-                </div>
-                <div style="height:8px; background:var(--slate-100); border-radius:999px; overflow:hidden;">
-                  <div style="height:100%; width:${pct}%; background:var(--green-600);"></div>
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-
-        <div class="panel">
-          <div class="panel-header"><h3 class="panel-title">Top Selling Products</h3><button class="btn btn-secondary btn-sm" onclick="navigateTo('products')">Catalog</button></div>
-          <table>
-            <thead><tr><th>Product</th><th>Price</th><th>Sold</th><th>Stock</th></tr></thead>
-            <tbody>
-              ${(data.topProducts || []).map((tp) => `
-                <tr>
-                  <td><strong>${tp.name}</strong></td>
-                  <td>${fmtINR(tp.selling_price)}</td>
-                  <td><span class="badge badge-green">${tp.sold_quantity}</span></td>
-                  <td>${tp.available_stock}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px;">
-        <div class="panel">
-          <div class="panel-header">
-            <h3 class="panel-title">Recent Orders</h3>
-            <button class="btn btn-secondary btn-sm" onclick="navigateTo('orders')">View All</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>Order ID</th><th>Customer</th><th>Amount</th><th>Status</th></tr></thead>
-              <tbody>
-                ${data.recentOrders.map((o) => `
-                  <tr>
-                    <td><strong>${o.order_number}</strong></td>
-                    <td>${o.customer_name}</td>
-                    <td>${fmtINR(o.total_amount)}</td>
-                    <td><span class="badge badge-green">${o.status.replace(/_/g, ' ')}</span></td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="panel">
-          <div class="panel-header">
-            <h3 class="panel-title">Low Stock Alerts</h3>
-            <button class="btn btn-secondary btn-sm" onclick="navigateTo('inventory')">Manage Stock</button>
-          </div>
-          ${data.lowStockAlerts.length === 0 ? '<p style="color:var(--slate-500);">All stock levels are healthy.</p>' : `
-            <div style="display:flex; flex-direction:column; gap:10px;">
-              ${data.lowStockAlerts.map((a) => `
-                <div style="display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border:1px solid var(--red-100); background:#fff5f5; border-radius:8px;">
-                  <div style="display:flex; align-items:center; gap:10px;">
-                    <img src="${a.primary_image || '/images/cat-minimart.png'}" style="width:36px; height:36px; object-fit:contain; border-radius:6px;" />
-                    <div>
-                      <div style="font-weight:600; font-size:0.88rem;">${a.name}</div>
-                      <div style="font-size:0.76rem; color:var(--slate-500);">Min level: ${a.min_stock_level} ${a.stock_unit}</div>
-                    </div>
-                  </div>
-                  <span class="badge badge-red">${a.available_stock} left</span>
-                </div>
-              `).join('')}
-            </div>
-          `}
-        </div>
-      </div>
-    `;
+    if (adminState.section === 'dashboard') {
+      el.innerHTML = buildDashboardHtml(data);
+    }
   } catch (err) {
-    el.innerHTML = `<div class="panel"><p style="color:var(--red-600);">${err.message}</p></div>`;
+    if (!adminState.dashboardCache) {
+      el.innerHTML = `
+        <div class="panel">
+          <p style="color:var(--red-600); margin-bottom:10px;">${err.message || 'Unable to load dashboard.'}</p>
+          <button type="button" class="btn btn-primary btn-sm" onclick="renderDashboard()">Retry</button>
+        </div>
+      `;
+    }
   }
 }
 
