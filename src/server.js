@@ -28,15 +28,30 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
+// Serve custom Brand Logo as real image bytes so mobile PWA Install Shortcut always loads it
+app.get('/api/public/brand-logo', (req, res) => {
+  const { db } = require('./db/schema');
+  const brand = db.prepare('SELECT logo_url FROM brand_settings WHERE id = 1').get() || {};
+  const url = brand.logo_url || '';
+  const match = url.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (match) {
+    res.setHeader('Content-Type', match[1]);
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.send(Buffer.from(match[2], 'base64'));
+  }
+  return res.sendFile(path.join(__dirname, '../public/images/icon-192.png'));
+});
+
 // Dynamic PWA manifest.json using Admin Brand & Logo Settings
 app.get('/manifest.json', (req, res) => {
   const { db } = require('./db/schema');
   const brand = db.prepare('SELECT store_name, tagline, logo_url FROM brand_settings WHERE id = 1').get() || {};
   const storeName = brand.store_name || 'AKS MiniMart';
-  const icons = brand.logo_url
+  const hasCustomLogo = Boolean(brand.logo_url && brand.logo_url.startsWith('data:image/'));
+  const icons = hasCustomLogo
     ? [
-        { src: brand.logo_url, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
-        { src: brand.logo_url, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+        { src: '/api/public/brand-logo', sizes: '192x192', type: 'image/webp', purpose: 'any maskable' },
+        { src: '/api/public/brand-logo', sizes: '512x512', type: 'image/webp', purpose: 'any maskable' },
       ]
     : [
         { src: '/images/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
