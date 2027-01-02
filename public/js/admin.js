@@ -987,7 +987,7 @@ window.searchExistingInScanner = async () => {
 function renderProductForm({ mode, productId, barcode, data_source, field_sources = {}, warning = null, product }) {
   const pane = document.getElementById('scanner-result-pane');
   const matchedCat = adminState.categories.find((c) => c.id === product.category_id || c.name === product.category_name);
-  const catId = matchedCat ? matchedCat.id : (adminState.categories[1]?.id || adminState.categories[0]?.id || '');
+  const catId = mode === 'edit' ? (matchedCat ? matchedCat.id : '') : (product.category_id || '');
 
   const srcBadge = (field) => {
     const s = field_sources[field];
@@ -1028,7 +1028,8 @@ function renderProductForm({ mode, productId, barcode, data_source, field_source
             <div class="form-field">
               <label>Category *</label>
               <div style="display:flex; gap:6px; align-items:center;">
-                <select id="pf-category" style="flex:1;">
+                <select id="pf-category" required style="flex:1;">
+                  <option value="">-- Select Category --</option>
                   ${adminState.categories.map((c) => `<option value="${c.id}" ${c.id == catId ? 'selected' : ''}>${c.name}</option>`).join('')}
                 </select>
                 <button type="button" class="btn btn-outline-green btn-sm" onclick="addCategoryFromScannerForm()" title="Add new category">+ New</button>
