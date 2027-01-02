@@ -1,5 +1,5 @@
 const { backupDbToCloudNow, isCloudSyncEnabled } = require('../src/services/cloudSync');
-const { ensureCloudRestored, dbPath, isDbDirty, clearDbDirty } = require('../src/db/schema');
+const { ensureCloudRestored, dbPath, isDbDirty, getDbDirtyVersion, clearDbDirty } = require('../src/db/schema');
 const { seedDatabase } = require('../src/db/seed');
 const app = require('../src/server');
 
@@ -31,8 +31,9 @@ module.exports = async (req, res) => {
       if (flushed) return;
       flushed = true;
       if (isDbDirty()) {
-        clearDbDirty();
-        await backupDbToCloudNow(dbPath).catch(() => {});
+        const version = getDbDirtyVersion();
+        const saved = await backupDbToCloudNow(dbPath).catch(() => false);
+        if (saved) clearDbDirty(version);
       }
     };
 
