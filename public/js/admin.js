@@ -1625,10 +1625,9 @@ async function renderProductsSection() {
           <div class="form-field">
             <label>Category Image (Optional upload or URL)</label>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-              <img id="nc-img-preview" src="/images/cat-chicken.png" alt="Preview" style="width:36px; height:36px; object-fit:contain; border-radius:6px; border:1px solid var(--slate-200); background:#fff;" />
               <input type="text" id="nc-img" value="/images/cat-chicken.png" placeholder="/images/cat-minimart.png" style="flex:1;" />
-              <input type="file" id="nc-img-file" accept="image/*" onchange="uploadQuickImage('nc-img-file','nc-img','nc-img-preview')" style="font-size:0.78rem;" />
-              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img','nc-img-preview')">Upload</button>
+              <input type="file" id="nc-img-file" accept="image/*" style="font-size:0.78rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img')">Upload</button>
             </div>
           </div>
           <button type="submit" class="btn btn-primary btn-sm" ${can('products:create') ? '' : 'disabled'}>+ Add Category</button>
