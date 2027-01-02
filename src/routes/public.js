@@ -4,6 +4,7 @@ const { db } = require('../db/schema');
 const { authenticateCustomer } = require('../middleware/auth');
 const { broadcastEvent } = require('../services/events');
 const { isValidCoordinate, getAllDeliveryZones, evaluateDeliveryLocation } = require('../services/deliveryZones');
+const { getMapplsPublicConfig, reverseGeocodeMappls, searchAddressMappls } = require('../services/mappls');
 const {
   getGatewayCredentials,
   isGatewayConfigured,
@@ -17,161 +18,26 @@ const {
 
 const router = express.Router();
 
-const OPENFREEMAP_STYLE_URL = process.env.OPENFREEMAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/bright';
-const OSM_TILE_URL = process.env.OSM_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const PHOTON_API_URL = (process.env.PHOTON_API_URL || 'https://photon.komoot.io').replace(/\/+$/, '');
-const NOMINATIM_API_URL = (process.env.NOMINATIM_API_URL || 'https://nominatim.openstreetmap.org').replace(/\/+$/, '');
-const STORE_DEFAULT_LAT = Number(process.env.STORE_DEFAULT_LAT) || 11.4547;
-const STORE_DEFAULT_LNG = Number(process.env.STORE_DEFAULT_LNG) || 77.4422;
-
-const geocodeMemoryCache = new Map();
-const GEOCODE_SEARCH_TTL_MS = 15 * 60 * 1000;
-const GEOCODE_REVERSE_TTL_MS = 30 * 60 * 1000;
-
-function getCachedGeocode(key) {
-  const entry = geocodeMemoryCache.get(key);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) {
-    geocodeMemoryCache.delete(key);
-    return null;
-  }
-  return entry.value;
-}
-
-function setCachedGeocode(key, value, ttlMs) {
-  if (geocodeMemoryCache.size >= 1000) {
-    const oldestKey = geocodeMemoryCache.keys().next().value;
-    if (oldestKey) geocodeMemoryCache.delete(oldestKey);
-  }
-  geocodeMemoryCache.set(key, { value, expiresAt: Date.now() + ttlMs });
-}
-
-// Public open-source map configuration (OpenFreeMap + OpenStreetMap, no paid keys)
+// Public Mappls SDK configuration (never exposes secret REST/OAuth credentials)
 router.get('/maps-config', (req, res) => {
-  res.json({
-    provider: 'openfreemap',
-    openfreemap_style_url: OPENFREEMAP_STYLE_URL,
-    osm_tile_url: OSM_TILE_URL,
-    default_center: [STORE_DEFAULT_LAT, STORE_DEFAULT_LNG],
-  });
+  res.json(getMapplsPublicConfig());
 });
 
-// Address search (Photon OSM-based search-as-you-type + PIN enrichment, cached)
+// Mappls Address Search (proxied securely on backend)
 router.get('/geocode/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (q.length < 2 || q.length > 120) {
     return res.status(400).json({ error: 'Search query must be between 2 and 120 characters.' });
   }
-
-  const isPin = /^\d{6}$/.test(q);
-  const cacheKey = `search:${q.toLowerCase()}`;
-  const cached = getCachedGeocode(cacheKey);
-  if (cached) {
-    return res.json({ results: cached, cached: true });
-  }
-
-  const results = [];
-  let postInfo = null;
-
-  if (isPin) {
-    try {
-      const poRes = await fetch(`https://api.postalpincode.in/pincode/${encodeURIComponent(q)}`, {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (poRes.ok) {
-        const poData = await poRes.json();
-        const offices = poData && poData[0] && poData[0].PostOffice;
-        if (Array.isArray(offices) && offices.length > 0) {
-          const po = offices[0];
-          postInfo = {
-            name: `${po.Name} Post`,
-            district: po.District || '',
-            state: po.State || '',
-            pincode: q,
-          };
-        }
-      }
-    } catch (_) {}
-  }
-
   try {
-    const searchQuery = isPin && postInfo ? `${q} ${postInfo.district} ${postInfo.state} India` : q;
-    const pUrl = `${PHOTON_API_URL}/api/?q=${encodeURIComponent(searchQuery)}&lat=${STORE_DEFAULT_LAT}&lon=${STORE_DEFAULT_LNG}&limit=6&lang=en`;
-    const pRes = await fetch(pUrl, {
-      headers: { 'User-Agent': 'AKSMiniMart/1.0 (delivery-location-search)' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (pRes.ok) {
-      const data = await pRes.json();
-      const features = Array.isArray(data.features) ? data.features : [];
-      for (const f of features) {
-        const coords = f.geometry && Array.isArray(f.geometry.coordinates) ? f.geometry.coordinates : null;
-        if (!coords || coords.length < 2) continue;
-        const lng = Number(coords[0]);
-        const lat = Number(coords[1]);
-        if (!isValidCoordinate(lat, lng)) continue;
-        const p = f.properties || {};
-        const nameParts = [
-          p.name,
-          p.housenumber && p.street ? `${p.housenumber} ${p.street}` : p.street,
-          p.district || p.suburb || p.locality,
-          p.city || p.town || p.village || p.county,
-          p.state,
-          p.postcode || (isPin ? q : ''),
-        ].filter(Boolean);
-        const deduped = [...new Set(nameParts)];
-        results.push({
-          source: 'photon',
-          display_name: deduped.join(', '),
-          name: p.name || p.street || p.city || q,
-          street: p.street || '',
-          locality: p.district || p.suburb || p.locality || (postInfo ? postInfo.name : ''),
-          city: p.city || p.town || p.village || '',
-          state: p.state || (postInfo ? postInfo.state : ''),
-          pincode: p.postcode || (isPin ? q : ''),
-          lat,
-          lng,
-        });
-      }
+    const data = await searchAddressMappls(q);
+    res.json(data);
+  } catch (err) {
+    if (err.code === 'MAPPLS_NOT_CONFIGURED') {
+      return res.status(503).json({ error: err.message, code: 'MAPPLS_NOT_CONFIGURED' });
     }
-  } catch (_) {}
-
-  // Explicit 6-digit PIN fallback via Nominatim structured postalcode lookup (never used for autocomplete)
-  if (results.length === 0 && isPin) {
-    try {
-      const nUrl = `${NOMINATIM_API_URL}/search?postalcode=${encodeURIComponent(q)}&country=India&format=jsonv2&addressdetails=1&limit=3`;
-      const nRes = await fetch(nUrl, {
-        headers: { 'User-Agent': 'AKSMiniMart/1.0', 'Accept-Language': 'en' },
-        signal: AbortSignal.timeout(5000),
-      });
-      if (nRes.ok) {
-        const places = await nRes.json();
-        if (Array.isArray(places)) {
-          for (const pl of places) {
-            const lat = Number(pl.lat);
-            const lng = Number(pl.lon);
-            if (!isValidCoordinate(lat, lng)) continue;
-            const addr = pl.address || {};
-            results.push({
-              source: 'nominatim',
-              display_name: pl.display_name || (postInfo ? `${postInfo.name}, ${postInfo.district}, PIN ${q}` : `PIN ${q}`),
-              name: (postInfo && postInfo.name) || addr.suburb || addr.town || addr.city || `PIN ${q}`,
-              street: addr.road || '',
-              locality: (postInfo && postInfo.name) || addr.suburb || addr.village || addr.neighbourhood || '',
-              city: addr.town || addr.city || (postInfo && postInfo.district) || '',
-              state: addr.state || (postInfo && postInfo.state) || '',
-              pincode: addr.postcode || q,
-              lat,
-              lng,
-            });
-          }
-        }
-      }
-    } catch (_) {}
+    res.status(502).json({ error: 'Unable to search addresses via Mappls right now.' });
   }
-
-  setCachedGeocode(cacheKey, results, GEOCODE_SEARCH_TTL_MS);
-  res.json({ results });
 });
 
 // Public active & coming-soon delivery zones
@@ -184,6 +50,7 @@ router.get('/delivery-zones', (req, res) => {
       status: z.status,
       delivery_fee: z.delivery_fee,
       min_free_delivery: z.min_free_delivery,
+      supported_pincodes: z.supported_pincodes || '',
       color: z.color,
       polygon: z.polygon,
     }));
@@ -201,75 +68,64 @@ router.post('/delivery-zones/check', (req, res) => {
   res.json(result);
 });
 
-// Reverse geocode coordinates (OpenStreetMap Nominatim + Photon fallback, cached)
+// Reverse geocode coordinates via Mappls REST API (proxied securely on backend)
 router.get('/geocode/reverse', async (req, res) => {
   const lat = Number(req.query.lat);
   const lng = Number(req.query.lng);
   if (!isValidCoordinate(lat, lng)) {
     return res.status(400).json({ error: 'Valid lat and lng query parameters are required.' });
   }
+  try {
+    const geo = await reverseGeocodeMappls(lat, lng);
+    if (!geo) {
+      return res.status(404).json({ error: 'No Indian address found for these coordinates.' });
+    }
+    res.json(geo);
+  } catch (err) {
+    if (err.code === 'MAPPLS_NOT_CONFIGURED') {
+      return res.status(503).json({ error: err.message, code: 'MAPPLS_NOT_CONFIGURED' });
+    }
+    res.status(502).json({ error: 'Unable to reverse geocode coordinates via Mappls right now.' });
+  }
+});
 
-  const cacheKey = `rev:${lat.toFixed(5)},${lng.toFixed(5)}`;
-  const cached = getCachedGeocode(cacheKey);
-  if (cached) {
-    return res.json({ ...cached, cached: true });
+// Authenticated customer live delivery tracking (strictly order-level authorized)
+router.get('/orders/:orderNumber/tracking', authenticateCustomer, (req, res) => {
+  const order = db.prepare(`
+    SELECT id, order_number, customer_id, status, delivery_address, delivery_location,
+           delivery_landmark, delivery_lat, delivery_lng
+    FROM orders
+    WHERE order_number = ?
+  `).get(req.params.orderNumber);
+
+  if (!order) {
+    return res.status(404).json({ error: 'Order not found.' });
+  }
+  if (order.customer_id !== req.customer.id) {
+    return res.status(403).json({ error: 'Access denied. You can only track your own orders.' });
   }
 
-  try {
-    const nUrl = `${NOMINATIM_API_URL}/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${lat}&lon=${lng}`;
-    const nRes = await fetch(nUrl, {
-      headers: { 'User-Agent': 'AKSMiniMart/1.0', 'Accept-Language': 'en' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (nRes.ok) {
-      const geo = await nRes.json();
-      const addr = geo.address || {};
-      const parsed = {
-        source: 'nominatim',
-        formatted_address: geo.display_name || '',
-        house_number: addr.house_number || '',
-        street: addr.road || addr.pedestrian || '',
-        locality: addr.village || addr.hamlet || addr.suburb || addr.neighbourhood || addr.locality || '',
-        city: addr.town || addr.city || addr.municipality || '',
-        district: addr.state_district || addr.county || '',
-        state: addr.state || '',
-        pincode: addr.postcode || '',
-      };
-      setCachedGeocode(cacheKey, parsed, GEOCODE_REVERSE_TTL_MS);
-      return res.json(parsed);
-    }
-  } catch (_) {}
+  const isTerminal = order.status === 'delivered' || order.status === 'cancelled';
+  const track = isTerminal
+    ? null
+    : db.prepare(`
+        SELECT driver_name, driver_phone, lat, lng, accuracy_m, is_active, updated_at
+        FROM delivery_tracking
+        WHERE order_id = ? AND is_active = 1
+      `).get(order.id);
 
-  try {
-    const pUrl = `${PHOTON_API_URL}/reverse?lat=${lat}&lon=${lng}&lang=en`;
-    const pRes = await fetch(pUrl, {
-      headers: { 'User-Agent': 'AKSMiniMart/1.0' },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (pRes.ok) {
-      const data = await pRes.json();
-      const f = Array.isArray(data.features) ? data.features[0] : null;
-      if (f && f.properties) {
-        const p = f.properties;
-        const parts = [p.name, p.housenumber, p.street, p.district || p.locality, p.city || p.town || p.village, p.state, p.postcode].filter(Boolean);
-        const parsed = {
-          source: 'photon',
-          formatted_address: [...new Set(parts)].join(', '),
-          house_number: p.housenumber || '',
-          street: p.street || '',
-          locality: p.district || p.suburb || p.locality || '',
-          city: p.city || p.town || p.village || '',
-          district: p.county || '',
-          state: p.state || '',
-          pincode: p.postcode || '',
-        };
-        setCachedGeocode(cacheKey, parsed, GEOCODE_REVERSE_TTL_MS);
-        return res.json(parsed);
-      }
-    }
-  } catch (_) {}
-
-  res.status(502).json({ error: 'Unable to reverse geocode coordinates right now.' });
+  res.json({
+    order_number: order.order_number,
+    status: order.status,
+    destination: {
+      address: order.delivery_address,
+      location: order.delivery_location,
+      landmark: order.delivery_landmark,
+      lat: order.delivery_lat,
+      lng: order.delivery_lng,
+    },
+    tracking: track || null,
+  });
 });
 
 // Public brand & customer care settings configured by Admin

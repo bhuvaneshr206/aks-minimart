@@ -12,7 +12,6 @@
   <meta name="apple-mobile-web-app-title" content="AKS MiniMart" />
   <meta name="description" content="Shop fresh groceries, chicken, dairy, fruits, vegetables, juices, and snacks at AKS MiniMart with fast local delivery." />
   <link rel="stylesheet" href="/css/styles.css?v=3" />
-  <link rel="stylesheet" href="/lib/leaflet/leaflet.css" />
 </head>
 <body>
   <header class="store-header">
@@ -191,14 +190,13 @@
           </div>
         </div>
 
-        <!-- Interactive OpenFreeMap / Leaflet GPS Pin Picker -->
+        <!-- Interactive Mappls Location & GPS Pin Picker -->
         <div id="checkout-map-wrapper">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
             <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry GPS</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="cust-sat-btn" onclick="toggleCustomerSatellite()">🛰️ Satellite</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 USE MY CURRENT LOCATION</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry Location</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
               <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
             </div>
@@ -304,7 +302,7 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/js/map-engine.js?v=1"></script>
-  <script src="/js/store.js?v=8"></script>
+  <script src="/js/mappls-engine.js?v=1"></script>
+  <script src="/js/store.js?v=9"></script>
 </body>
 </html>

@@ -525,7 +525,7 @@ window.dismissDetectedAddress = () => {
 async function reverseGeocodeCoords(lat, lng) {
   const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
   if (geocodeCache.has(key)) return geocodeCache.get(key);
-  const geo = await window.AKSMapEngine.reverseGeocode(lat, lng);
+  const geo = await window.AKSMappls.reverseGeocode(lat, lng);
   if (geo) geocodeCache.set(key, geo);
   return geo;
 }
@@ -547,7 +547,7 @@ async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
   }
   if (accEl) {
     if (state.pinnedAccuracyM !== null) {
-      const q = window.AKSMapEngine.getAccuracyQuality(state.pinnedAccuracyM);
+      const q = window.AKSMappls.getAccuracyQuality(state.pinnedAccuracyM);
       accEl.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
       accEl.textContent = `GPS Accuracy: ${q.label}`;
     } else {
@@ -556,42 +556,37 @@ async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
     }
   }
 
-  if (deliveryMap && window.L) {
-    if (deliveryMarker) {
-      deliveryMarker.setLatLng([state.pinnedLat, state.pinnedLng]);
-    } else {
-      deliveryMarker = L.marker([state.pinnedLat, state.pinnedLng], {
-        draggable: true,
-        autoPan: true,
-      }).addTo(deliveryMap);
-      deliveryMarker.on('dragend', () => {
-        const p = deliveryMarker.getLatLng();
-        setMapPin(p.lat, p.lng, null, null);
-      });
-    }
+  if (deliveryMap && window.AKSMappls) {
+    deliveryMarker = window.AKSMappls.setMarker(deliveryMap, deliveryMarker, {
+      lat: state.pinnedLat,
+      lng: state.pinnedLng,
+      draggable: true,
+      title: 'Drag to your exact house / building',
+      onDragEnd: (newLat, newLng) => setMapPin(newLat, newLng, null, null),
+    });
 
-    if (deliveryAccuracyCircle) {
-      deliveryMap.removeLayer(deliveryAccuracyCircle);
+    if (deliveryAccuracyCircle && typeof deliveryAccuracyCircle.remove === 'function') {
+      try { deliveryAccuracyCircle.remove(); } catch (_) {}
       deliveryAccuracyCircle = null;
     }
     if (state.pinnedAccuracyM && state.pinnedAccuracyM <= 5000) {
       const isPoor = state.pinnedAccuracyM > 500;
-      deliveryAccuracyCircle = L.circle([state.pinnedLat, state.pinnedLng], {
+      deliveryAccuracyCircle = window.AKSMappls.drawCircle(deliveryMap, {
+        lat: state.pinnedLat,
+        lng: state.pinnedLng,
         radius: state.pinnedAccuracyM,
         color: isPoor ? '#d97706' : '#16a34a',
-        fillColor: isPoor ? '#f59e0b' : '#22c55e',
-        fillOpacity: 0.12,
-        weight: 1,
-        interactive: false,
-      }).addTo(deliveryMap);
+      });
     }
 
     const targetZoom = state.pinnedAccuracyM && state.pinnedAccuracyM > 3000
       ? 12
       : state.pinnedAccuracyM && state.pinnedAccuracyM > 500
         ? 14
-        : Math.max(deliveryMap.getZoom(), 16);
-    deliveryMap.setView([state.pinnedLat, state.pinnedLng], targetZoom, { animate: true });
+        : 16;
+    if (deliveryMapHandle) {
+      deliveryMapHandle.setView(state.pinnedLat, state.pinnedLng, targetZoom);
+    }
   }
 
   checkDeliveryZoneForCoords(state.pinnedLat, state.pinnedLng);
@@ -665,18 +660,18 @@ window.lookupPincodeAndPinMap = async () => {
   if (coordsEl) coordsEl.textContent = `Searching "${raw}" on map...`;
 
   try {
-    const places = await window.AKSMapEngine.searchAddress(raw);
+    const places = await window.AKSMappls.searchAddress(raw);
     if (Array.isArray(places) && places.length > 0) {
       if (resultsEl) resultsEl.style.display = 'none';
       const first = places[0];
       await setMapPin(first.lat, first.lng, { pincode: first.pincode, name: first.locality || first.name }, null);
-      showToast(`Pinned ${first.name || raw} on map!`);
+      showToast(`Pinned ${first.name || raw} on Mappls!`);
       return;
     }
   } catch (_) {}
 
   if (coordsEl) coordsEl.textContent = `No map match for "${raw}". Tap or drag the map pin manually.`;
-  showToast(`Could not find "${raw}" on map. Try another spelling or 6-digit PIN code.`, 'warning');
+  showToast(`Could not find "${raw}" on Mappls. Try another spelling or 6-digit PIN code.`, 'warning');
 };
 
 async function loadAndDrawPublicZones() {
@@ -684,23 +679,18 @@ async function loadAndDrawPublicZones() {
     const res = await fetch('/api/public/delivery-zones');
     const data = await res.json();
     publicZonesCache = data.zones || [];
-    if (!deliveryMap || !window.L) return;
+    if (!deliveryMap || !window.AKSMappls) return;
     for (const z of publicZonesCache) {
       if (!Array.isArray(z.polygon) || z.polygon.length < 3) continue;
       const strokeColor = z.status === 'coming_soon' ? '#f59e0b' : (z.color || '#16a34a');
-      L.polygon(z.polygon.map((p) => [p.lat, p.lng]), {
-        color: strokeColor,
-        weight: 2,
-        fillOpacity: 0.14,
-        interactive: false,
-      }).addTo(deliveryMap);
+      window.AKSMappls.drawPolygon(deliveryMap, z.polygon, { color: strokeColor, fillOpacity: 0.14 });
     }
   } catch (_) {}
 }
 
 async function initDeliveryMap() {
   const mapEl = document.getElementById('delivery-map');
-  if (!mapEl) return;
+  if (!mapEl || !window.AKSMappls) return;
 
   const locInput = document.getElementById('cust-location');
   const addrInput = document.getElementById('cust-address');
@@ -715,8 +705,8 @@ async function initDeliveryMap() {
 
   const searchInput = document.getElementById('cust-pincode');
   const resultsEl = document.getElementById('cust-search-results');
-  if (searchInput && resultsEl && window.AKSMapEngine) {
-    window.AKSMapEngine.attachAddressAutocomplete({
+  if (searchInput && resultsEl) {
+    window.AKSMappls.attachAddressAutocomplete({
       inputEl: searchInput,
       resultsEl,
       onSelect: (place) => {
@@ -729,19 +719,17 @@ async function initDeliveryMap() {
   if (!deliveryMap) {
     if (!deliveryMapInitPromise) {
       deliveryMapInitPromise = (async () => {
-        const cfg = await window.AKSMapEngine.getMapsConfig();
+        const cfg = await window.AKSMappls.getMapsConfig();
         const defaultCenter = cfg.default_center || [11.4547, 77.4422];
         const startLat = state.pinnedLat || defaultCenter[0];
         const startLng = state.pinnedLng || defaultCenter[1];
-        deliveryMapHandle = await window.AKSMapEngine.createMap('delivery-map', {
+        deliveryMapHandle = await window.AKSMappls.createMap('delivery-map', {
           center: [startLat, startLng],
           zoom: state.pinnedLat ? 16 : 13,
+          onClick: (lat, lng) => setMapPin(lat, lng, null, null),
         });
         if (deliveryMapHandle && deliveryMapHandle.map) {
           deliveryMap = deliveryMapHandle.map;
-          deliveryMap.on('click', (e) => {
-            setMapPin(e.latlng.lat, e.latlng.lng, null, null);
-          });
           await loadAndDrawPublicZones();
         }
       })();
@@ -749,32 +737,11 @@ async function initDeliveryMap() {
     await deliveryMapInitPromise;
   }
 
-  if (deliveryMap) {
-    setTimeout(() => deliveryMap.invalidateSize(), 150);
-    setTimeout(() => deliveryMap.invalidateSize(), 400);
-  }
-
-  if (!autoGpsTried && !state.pinnedLat && navigator.geolocation) {
-    autoGpsTried = true;
-    window.AKSMapEngine.requestHighAccuracyGps({
-      maxWaitMs: 6000,
-      onSuccess: (pos) => {
-        if (pos.coords && pos.coords.accuracy <= 1500 && !state.pinnedLat) {
-          state.lastGpsLat = pos.coords.latitude;
-          state.lastGpsLng = pos.coords.longitude;
-          setMapPin(pos.coords.latitude, pos.coords.longitude, null, pos.coords.accuracy);
-        }
-      },
-    });
+  if (deliveryMapHandle) {
+    setTimeout(() => deliveryMapHandle.resize(), 150);
+    setTimeout(() => deliveryMapHandle.resize(), 400);
   }
 }
-
-window.toggleCustomerSatellite = () => {
-  const btn = document.getElementById('cust-sat-btn');
-  if (!deliveryMapHandle) return;
-  const sat = deliveryMapHandle.toggleSatellite();
-  if (btn) btn.textContent = sat ? '🗺️ Street Map' : '🛰️ Satellite';
-};
 
 let cancelActiveCustGps = null;
 
@@ -806,12 +773,12 @@ window.useCurrentGpsLocation = () => {
   }
   if (helpEl) helpEl.style.display = 'none';
 
-  cancelActiveCustGps = window.AKSMapEngine.requestHighAccuracyGps({
+  cancelActiveCustGps = window.AKSMappls.requestHighAccuracyGps({
     maxWaitMs: 9000,
     onProgress: (pos) => {
       const acc = Math.round(pos.coords.accuracy || 0);
       if (accEl && acc > 45) {
-        accEl.textContent = `Refining GPS (${window.AKSMapEngine.formatAccuracy(acc)})...`;
+        accEl.textContent = `Refining GPS (${window.AKSMappls.formatAccuracy(acc)})...`;
       }
     },
     onSuccess: (pos) => {
@@ -828,11 +795,11 @@ window.useCurrentGpsLocation = () => {
         if (helpEl) {
           helpEl.style.display = 'block';
           helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry GPS</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
-            ${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}
+            <strong>Low GPS Accuracy (${formatAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
+            ${window.AKSMappls.getPreciseLocationInstructionsHtml()}
           `;
         }
-        showToast(`Approximate location only (${formatAccuracyLabel(acc)}). Retry GPS or drag pin manually.`, 'warning');
+        showToast(`Approximate location only (${formatAccuracyLabel(acc)}). Retry Location or drag pin manually.`, 'warning');
       } else {
         if (helpEl) helpEl.style.display = 'none';
         showToast(`GPS location detected (${formatAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
@@ -849,7 +816,7 @@ window.useCurrentGpsLocation = () => {
       }
       if (helpEl) {
         helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}`;
+        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMappls.getPreciseLocationInstructionsHtml()}`;
       }
       showToast(msg, 'warning');
     },
@@ -870,8 +837,8 @@ window.toggleFullscreenMap = () => {
   if (!wrap) return;
   const active = wrap.classList.toggle('map-fullscreen-active');
   if (btn) btn.textContent = active ? '✕ Done Map' : '⛶ Full Map';
-  if (deliveryMap) {
-    setTimeout(() => deliveryMap.invalidateSize(), 150);
+  if (deliveryMapHandle) {
+    setTimeout(() => deliveryMapHandle.resize(), 150);
   }
 };
 

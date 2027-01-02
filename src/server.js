@@ -39,9 +39,6 @@ app.use(express.static(path.join(__dirname, '../public'), {
   },
 }));
 app.use('/lib', express.static(path.join(__dirname, '../node_modules/html5-qrcode'), { maxAge: '7d', etag: true }));
-app.use('/lib/leaflet', express.static(path.join(__dirname, '../node_modules/leaflet/dist'), { maxAge: '7d', etag: true }));
-app.use('/lib/maplibre', express.static(path.join(__dirname, '../node_modules/maplibre-gl/dist'), { maxAge: '7d', etag: true }));
-app.use('/lib/maplibre-leaflet', express.static(path.join(__dirname, '../node_modules/@maplibre/maplibre-gl-leaflet'), { maxAge: '7d', etag: true }));
 
 // Real-time SSE stream
 app.get('/api/events', addSseClient);

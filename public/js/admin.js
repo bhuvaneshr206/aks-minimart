@@ -346,6 +346,7 @@ function navigateTo(section) {
   else if (section === 'inventory') renderInventorySection();
   else if (section === 'suppliers') renderSuppliersSection();
   else if (section === 'orders') renderOrdersSection();
+  else if (section === 'locations') renderDeliveryLocationsSection();
   else if (section === 'zones') renderDeliveryZonesSection();
   else if (section === 'customers') renderCustomersSection();
   else if (section === 'support') renderSupportSection();
@@ -1869,7 +1870,7 @@ async function renderOrdersSection() {
                   ${hasPin ? `
                     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
                       <button type="button" class="btn btn-outline-green btn-sm" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${safeAddr}')">📍 View Pin</button>
-                      <a href="https://www.openstreetmap.org/?mlat=${o.delivery_lat}&mlon=${o.delivery_lng}#map=17/${o.delivery_lat}/${o.delivery_lng}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">🗺️ OpenStreetMap ↗</a>
+                      <a href="https://maps.mappls.com/@${o.delivery_lat},${o.delivery_lng},17z" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">🗺️ Mappls ↗</a>
                     </div>
                   ` : ''}
                 </td>
@@ -1930,6 +1931,152 @@ window.viewOrderMap = async (orderNum, lat, lng, address) => {
   }, 120);
 };
 
+// ---------------- 6A-1. DELIVERY LOCATIONS & LIVE TRACKING ----------------
+async function renderDeliveryLocationsSection(filters = {}) {
+  const el = document.getElementById('admin-content');
+  const params = new URLSearchParams();
+  if (filters.q) params.set('q', filters.q);
+  if (filters.status) params.set('status', filters.status);
+  if (filters.pincode) params.set('pincode', filters.pincode);
+
+  const [locData, zoneData] = await Promise.all([
+    api(`/api/admin/delivery-locations?${params.toString()}`),
+    api('/api/admin/delivery-zones'),
+  ]);
+  const orders = locData.orders || [];
+  const customers = locData.customer_addresses || [];
+  const zones = zoneData.zones || [];
+
+  el.innerHTML = `
+    <div class="panel" style="margin-bottom:18px;">
+      <div class="panel-header" style="flex-wrap:wrap; gap:10px;">
+        <h3 class="panel-title">Delivery Locations &amp; Live Tracking</h3>
+        <button class="btn btn-outline-green btn-sm" onclick="navigateTo('zones')">🗺️ Manage Delivery Zones</button>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:14px;">
+        <input type="text" id="dl-search-q" value="${filters.q || ''}" placeholder="Search customer, order #, address, landmark..." style="padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="dl-filter-pin" value="${filters.pincode || ''}" placeholder="Filter by PIN code..." style="padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <select id="dl-filter-status" style="padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px;">
+          <option value="">All Order Statuses</option>
+          ${['placed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'].map((s) => `<option value="${s}" ${filters.status === s ? 'selected' : ''}>${s.replace(/_/g, ' ')}</option>`).join('')}
+        </select>
+        <button type="button" class="btn btn-primary btn-sm" onclick="applyDeliveryLocationFilters()">Filter Locations</button>
+      </div>
+
+      <h4 style="font-size:0.95rem; font-weight:700; margin:10px 0;">Order Delivery Locations (${orders.length})</h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Order #</th><th>Customer</th><th>Address &amp; Landmark</th><th>Coordinates &amp; Zone</th><th>Status &amp; Live Tracking</th></tr></thead>
+          <tbody>
+            ${orders.length === 0 ? '<tr><td colspan="5" style="text-align:center;color:var(--slate-500);">No matching order locations.</td></tr>' : orders.map((o) => {
+              const safeAddr = String(o.delivery_address || '').replace(/'/g, '');
+              const hasPin = o.delivery_lat && o.delivery_lng;
+              const isActiveOrder = o.status !== 'delivered' && o.status !== 'cancelled';
+              return `
+                <tr>
+                  <td><strong>${o.order_number}</strong><div style="font-size:0.74rem;color:var(--slate-500);">Fee: ${fmtINR(o.delivery_fee || 0)}</div></td>
+                  <td>${o.customer_name}<div style="font-size:0.75rem;color:var(--slate-500);">${o.customer_phone}</div></td>
+                  <td>
+                    <div>${o.delivery_location}</div>
+                    <div style="font-size:0.75rem;color:var(--slate-600);">${o.delivery_address}</div>
+                    ${o.delivery_landmark ? `<div style="font-size:0.73rem;color:var(--green-800);">Landmark: ${o.delivery_landmark}</div>` : ''}
+                  </td>
+                  <td>
+                    ${hasPin ? `<div style="font-size:0.76rem;font-weight:600;">${Number(o.delivery_lat).toFixed(5)}, ${Number(o.delivery_lng).toFixed(5)}</div>` : '<span style="color:var(--slate-400);">No GPS</span>'}
+                    ${o.delivery_zone_name ? `<div style="font-size:0.73rem;color:var(--green-700);">Zone: ${o.delivery_zone_name}</div>` : ''}
+                    ${hasPin ? `<button type="button" class="btn btn-outline-green btn-sm" style="margin-top:4px;" onclick="viewOrderMap('${o.order_number}', ${o.delivery_lat}, ${o.delivery_lng}, '${safeAddr}')">📍 View on Mappls</button>` : ''}
+                  </td>
+                  <td>
+                    <span class="badge badge-${o.status === 'cancelled' ? 'red' : 'green'}">${o.status.replace(/_/g, ' ')}</span>
+                    ${isActiveOrder && can('orders:manage') ? `
+                      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="shareLiveOrderLocation(${o.id}, '${o.order_number}')">${o.track_active ? '📡 Update Live GPS' : '📡 Share Live GPS'}</button>
+                        ${o.track_active ? `<button type="button" class="btn btn-secondary btn-sm" onclick="stopLiveOrderLocation(${o.id})">⏹ Stop</button>` : ''}
+                      </div>
+                    ` : ''}
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <h4 style="font-size:0.95rem; font-weight:700; margin:18px 0 8px;">Saved Customer Delivery Addresses (${customers.length})</h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Customer</th><th>Label &amp; Contact</th><th>Address &amp; PIN</th><th>Coordinates</th><th>Action</th></tr></thead>
+          <tbody>
+            ${customers.length === 0 ? '<tr><td colspan="5" style="text-align:center;color:var(--slate-500);">No saved customer addresses.</td></tr>' : customers.map((c) => {
+              const safeAddr = String(c.address_line || '').replace(/'/g, '');
+              const hasPin = c.lat && c.lng;
+              return `
+                <tr>
+                  <td><strong>${c.customer_name || c.recipient_name}</strong></td>
+                  <td>${c.label} • ${c.phone}</td>
+                  <td>${c.address_line}${c.pincode ? ` (PIN ${c.pincode})` : ''}${c.landmark ? `<div style="font-size:0.73rem;color:var(--slate-500);">Landmark: ${c.landmark}</div>` : ''}</td>
+                  <td>${hasPin ? `${Number(c.lat).toFixed(5)}, ${Number(c.lng).toFixed(5)}` : '-'}</td>
+                  <td>${hasPin ? `<button type="button" class="btn btn-outline-green btn-sm" onclick="viewOrderMap('${c.label}', ${c.lat}, ${c.lng}, '${safeAddr}')">📍 Open</button>` : '-'}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <h4 style="font-size:0.95rem; font-weight:700; margin:18px 0 8px;">Active Delivery Zones (${zones.filter((z) => z.status === 'active').length}/${zones.length})</h4>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${zones.map((z) => `<span class="badge badge-${z.status === 'active' ? 'green' : z.status === 'coming_soon' ? 'amber' : 'slate'}">${z.name} (₹${z.delivery_fee}${z.supported_pincodes ? ` • PINs: ${z.supported_pincodes}` : ''})</span>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+window.applyDeliveryLocationFilters = () => {
+  renderDeliveryLocationsSection({
+    q: document.getElementById('dl-search-q')?.value.trim() || '',
+    pincode: document.getElementById('dl-filter-pin')?.value.trim() || '',
+    status: document.getElementById('dl-filter-status')?.value || '',
+  });
+};
+
+window.shareLiveOrderLocation = (orderId, orderNumber) => {
+  if (!navigator.geolocation) {
+    return showToast('GPS is not supported on this device.', 'warning');
+  }
+  showToast(`Acquiring GPS for ${orderNumber}...`);
+  window.AKSMappls.requestHighAccuracyGps({
+    maxWaitMs: 8000,
+    onSuccess: async (pos) => {
+      try {
+        await api(`/api/admin/orders/${orderId}/tracking`, {
+          method: 'POST',
+          body: JSON.stringify({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy_m: Math.round(pos.coords.accuracy || 0),
+          }),
+        });
+        showToast(`Live location updated for ${orderNumber} (±${Math.round(pos.coords.accuracy || 0)} m).`);
+        renderDeliveryLocationsSection();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    },
+    onError: (err) => showToast(err.message || 'Unable to read GPS.', 'warning'),
+  });
+};
+
+window.stopLiveOrderLocation = async (orderId) => {
+  try {
+    await api(`/api/admin/orders/${orderId}/tracking/stop`, { method: 'POST' });
+    showToast('Live location sharing stopped.');
+    renderDeliveryLocationsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
 // ---------------- 6A-2. DELIVERY ZONES, CUSTOMER PINS & ORDER PINS MAP ----------------
 let adminZonesMap = null;
 let adminZonesMapHandle = null;
@@ -1945,43 +2092,37 @@ function redrawAdminPolygon() {
     info.textContent = `${drawnPolygonPoints.length} polygon point${drawnPolygonPoints.length === 1 ? '' : 's'} selected${drawnPolygonPoints.length >= 3 ? ' (ready to save — drag points to adjust)' : ' (click at least 3 points on map)'}`;
   }
 
-  if (adminZonesMap && window.L) {
-    if (drawnPolygonLayer) {
-      adminZonesMap.removeLayer(drawnPolygonLayer);
+  if (adminZonesMap && window.AKSMappls) {
+    if (drawnPolygonLayer && typeof drawnPolygonLayer.remove === 'function') {
+      try { drawnPolygonLayer.remove(); } catch (_) {}
       drawnPolygonLayer = null;
     }
-    drawnVertexMarkers.forEach((m) => adminZonesMap.removeLayer(m));
+    drawnVertexMarkers.forEach((m) => {
+      if (m && typeof m.remove === 'function') {
+        try { m.remove(); } catch (_) {}
+      }
+    });
     drawnVertexMarkers = [];
 
     if (drawnPolygonPoints.length >= 3) {
-      drawnPolygonLayer = L.polygon(
-        drawnPolygonPoints.map((p) => [p.lat, p.lng]),
-        { color: '#16a34a', fillOpacity: 0.22 }
-      ).addTo(adminZonesMap);
-    } else if (drawnPolygonPoints.length === 2) {
-      drawnPolygonLayer = L.polyline(
-        drawnPolygonPoints.map((p) => [p.lat, p.lng]),
-        { color: '#16a34a', dashArray: '5,5' }
-      ).addTo(adminZonesMap);
+      drawnPolygonLayer = window.AKSMappls.drawPolygon(adminZonesMap, drawnPolygonPoints, {
+        color: '#16a34a',
+        fillOpacity: 0.22,
+      });
     }
 
     drawnPolygonPoints.forEach((pt, idx) => {
-      const icon = L.divIcon({
-        className: 'zone-vertex-pin',
-        html: `<div style="width:16px;height:16px;border-radius:50%;background:#16a34a;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.45);cursor:grab;"></div>`,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8],
+      const marker = window.AKSMappls.setMarker(adminZonesMap, null, {
+        lat: pt.lat,
+        lng: pt.lng,
+        draggable: true,
+        title: `Point ${idx + 1} (drag to adjust)`,
+        onDragEnd: (newLat, newLng) => {
+          drawnPolygonPoints[idx] = { lat: newLat, lng: newLng };
+          redrawAdminPolygon();
+        },
       });
-      const marker = L.marker([pt.lat, pt.lng], { draggable: true, icon }).addTo(adminZonesMap);
-      marker.on('drag', (ev) => {
-        const ll = ev.target.getLatLng();
-        drawnPolygonPoints[idx] = { lat: ll.lat, lng: ll.lng };
-        if (drawnPolygonLayer) {
-          drawnPolygonLayer.setLatLngs(drawnPolygonPoints.map((p) => [p.lat, p.lng]));
-        }
-      });
-      marker.on('dragend', () => redrawAdminPolygon());
-      drawnVertexMarkers.push(marker);
+      if (marker) drawnVertexMarkers.push(marker);
     });
   }
 }
@@ -1999,26 +2140,8 @@ let adminZonesCache = [];
 let cancelActiveAdminGps = null;
 
 function formatAdminAccuracyLabel(accuracyM) {
-  return window.AKSMapEngine ? window.AKSMapEngine.formatAccuracy(accuracyM) : `${Math.round(Number(accuracyM))} m`;
+  return window.AKSMappls ? window.AKSMappls.formatAccuracy(accuracyM) : `${Math.round(Number(accuracyM))} m`;
 }
-
-window.toggleAdminZonesSatellite = () => {
-  const btn = document.getElementById('admin-sat-btn');
-  if (!adminZonesMapHandle) return;
-  const sat = adminZonesMapHandle.toggleSatellite();
-  if (btn) btn.textContent = sat ? '🗺️ Street Map' : '🛰️ Satellite';
-};
-
-window.toggleAdminPinLayer = (layerType, checked) => {
-  if (!adminZonesMap) return;
-  const grp = layerType === 'orders' ? adminOrdersLayerGroup : adminCustomersLayerGroup;
-  if (!grp) return;
-  if (checked) {
-    if (!adminZonesMap.hasLayer(grp)) grp.addTo(adminZonesMap);
-  } else if (adminZonesMap.hasLayer(grp)) {
-    adminZonesMap.removeLayer(grp);
-  }
-};
 
 window.useAdminGpsLocation = () => {
   const gpsInfo = document.getElementById('admin-gps-info');
@@ -2045,7 +2168,7 @@ window.useAdminGpsLocation = () => {
   }
   if (helpEl) helpEl.style.display = 'none';
 
-  cancelActiveAdminGps = window.AKSMapEngine.requestHighAccuracyGps({
+  cancelActiveAdminGps = window.AKSMappls.requestHighAccuracyGps({
     maxWaitMs: 9000,
     onProgress: (pos) => {
       const acc = Math.round(pos.coords.accuracy || 0);
@@ -2058,45 +2181,45 @@ window.useAdminGpsLocation = () => {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
       const acc = Math.round(pos.coords.accuracy || 0);
-      const q = window.AKSMapEngine.getAccuracyQuality(acc);
+      const q = window.AKSMappls.getAccuracyQuality(acc);
       if (retryBtn) retryBtn.style.display = 'inline-flex';
       if (gpsInfo) {
         gpsInfo.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
         gpsInfo.textContent = `Location: ${lat.toFixed(6)}, ${lng.toFixed(6)} (${q.label})`;
       }
 
-      if (adminZonesMap && window.L) {
+      if (adminZonesMap && window.AKSMappls) {
         const targetZoom = acc > 3000 ? 12 : acc > 500 ? 14 : 16;
-        adminZonesMap.setView([lat, lng], targetZoom, { animate: true });
-        if (adminGpsMarker) adminZonesMap.removeLayer(adminGpsMarker);
-        if (adminGpsCircle) adminZonesMap.removeLayer(adminGpsCircle);
+        if (adminZonesMapHandle) adminZonesMapHandle.setView(lat, lng, targetZoom);
+        if (adminGpsCircle && typeof adminGpsCircle.remove === 'function') {
+          try { adminGpsCircle.remove(); } catch (_) {}
+          adminGpsCircle = null;
+        }
         if (acc > 0 && acc <= 5000) {
-          adminGpsCircle = L.circle([lat, lng], {
+          adminGpsCircle = window.AKSMappls.drawCircle(adminZonesMap, {
+            lat,
+            lng,
             radius: acc,
             color: q.isPoor ? '#d97706' : '#2563eb',
-            fillColor: q.isPoor ? '#f59e0b' : '#3b82f6',
-            fillOpacity: 0.12,
-            weight: 1,
-          }).addTo(adminZonesMap);
+          });
         }
-        adminGpsMarker = L.circleMarker([lat, lng], {
-          radius: 8,
-          color: '#ffffff',
-          weight: 2.5,
-          fillColor: '#2563eb',
-          fillOpacity: 1,
-        }).bindPopup(`<strong>Reported Location</strong><br/>Accuracy: ${formatAdminAccuracyLabel(acc)}`).addTo(adminZonesMap).openPopup();
+        adminGpsMarker = window.AKSMappls.setMarker(adminZonesMap, adminGpsMarker, {
+          lat,
+          lng,
+          draggable: false,
+          title: `Reported Location (${formatAdminAccuracyLabel(acc)})`,
+        });
       }
 
       if (q.isPoor) {
         if (helpEl) {
           helpEl.style.display = 'block';
           helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAdminAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry GPS</strong> outdoors/near a window, or search an address above.<br/>
-            ${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}
+            <strong>Low GPS Accuracy (${formatAdminAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search an address above.<br/>
+            ${window.AKSMappls.getPreciseLocationInstructionsHtml()}
           `;
         }
-        showToast(`Approximate location only (${formatAdminAccuracyLabel(acc)}). Retry GPS or search address.`, 'warning');
+        showToast(`Approximate location only (${formatAdminAccuracyLabel(acc)}). Retry Location or search address.`, 'warning');
       } else {
         if (helpEl) helpEl.style.display = 'none';
         showToast(`GPS location detected (${formatAdminAccuracyLabel(acc)})! Click points on the map to draw zone.`);
@@ -2112,7 +2235,7 @@ window.useAdminGpsLocation = () => {
       }
       if (helpEl) {
         helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}`;
+        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMappls.getPreciseLocationInstructionsHtml()}`;
       }
       showToast(msg, 'warning');
     },
@@ -2126,18 +2249,18 @@ window.searchAdminMapAddress = async () => {
   if (!raw || raw.length < 2) return showToast('Enter an address, street, locality, or PIN code to search.', 'warning');
 
   try {
-    const places = await window.AKSMapEngine.searchAddress(raw);
+    const places = await window.AKSMappls.searchAddress(raw);
     if (Array.isArray(places) && places.length > 0) {
       if (resultsEl) resultsEl.style.display = 'none';
       const first = places[0];
-      if (adminZonesMap) {
-        adminZonesMap.setView([first.lat, first.lng], 15, { animate: true });
+      if (adminZonesMapHandle) {
+        adminZonesMapHandle.setView(first.lat, first.lng, 15);
       }
       showToast(`Centered map on "${first.display_name || raw}"`);
       return;
     }
   } catch (_) {}
-  showToast(`Could not find "${raw}" on map.`, 'warning');
+  showToast(`Could not find "${raw}" on Mappls.`, 'warning');
 };
 
 window.editDeliveryZone = (id) => {
@@ -2152,15 +2275,16 @@ window.editDeliveryZone = (id) => {
   document.getElementById('dz-color').value = z.color || '#16a34a';
   document.getElementById('dz-fee').value = z.delivery_fee ?? 30;
   document.getElementById('dz-min-free').value = z.min_free_delivery ?? 499;
+  document.getElementById('dz-pincodes').value = z.supported_pincodes || '';
 
   drawnPolygonPoints = Array.isArray(z.polygon) ? z.polygon.map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })) : [];
   redrawAdminPolygon();
 
-  if (drawnPolygonPoints.length > 0 && adminZonesMap) {
+  if (drawnPolygonPoints.length > 0 && adminZonesMapHandle) {
     const first = drawnPolygonPoints[0];
-    adminZonesMap.setView([first.lat, first.lng], 14, { animate: true });
+    adminZonesMapHandle.setView(first.lat, first.lng, 14);
   }
-  showToast(`Editing "${z.name}". Drag green dots or click map to modify boundary.`);
+  showToast(`Editing "${z.name}". Drag markers or click map to modify boundary.`);
 };
 
 window.cancelEditDeliveryZone = () => {
@@ -2172,6 +2296,7 @@ window.cancelEditDeliveryZone = () => {
   document.getElementById('dz-color').value = '#16a34a';
   document.getElementById('dz-fee').value = '30';
   document.getElementById('dz-min-free').value = '499';
+  document.getElementById('dz-pincodes').value = '';
   clearDrawnZone();
 };
 
@@ -2191,19 +2316,16 @@ async function renderDeliveryZonesSection() {
   drawnVertexMarkers = [];
   adminGpsMarker = null;
   adminGpsCircle = null;
-  adminOrdersLayerGroup = null;
-  adminCustomersLayerGroup = null;
   editingZoneId = null;
 
   el.innerHTML = `
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:18px; align-items:start;">
       <div class="panel">
         <div class="panel-header" style="flex-wrap:wrap; gap:8px;">
-          <h3 class="panel-title">Draw Delivery Zones &amp; View Pins</h3>
+          <h3 class="panel-title">Draw Delivery Zones &amp; View Pins (Mappls)</h3>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="useAdminGpsLocation()">📍 Use My Current Location</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="admin-retry-gps-btn" onclick="useAdminGpsLocation()" style="display:none;">🔄 Retry GPS</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="admin-sat-btn" onclick="toggleAdminZonesSatellite()">🛰️ Satellite</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="useAdminGpsLocation()">📍 USE MY CURRENT LOCATION</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="admin-retry-gps-btn" onclick="useAdminGpsLocation()" style="display:none;">🔄 Retry Location</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="undoDrawnPoint()">Undo Point</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="clearDrawnZone()">Clear Drawing</button>
           </div>
@@ -2215,20 +2337,8 @@ async function renderDeliveryZonesSection() {
           </div>
           <div id="admin-search-results" style="display:none; position:absolute; left:0; right:0; top:100%; margin-top:4px; background:#fff; border:1px solid var(--slate-300); border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.14); max-height:220px; overflow-y:auto; z-index:900;"></div>
         </div>
-        <div style="display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:0.78rem; color:var(--slate-700); margin-bottom:8px;">
-          <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-            <input type="checkbox" checked onchange="toggleAdminPinLayer('orders', this.checked)" />
-            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#16a34a;"></span>
-            Order Locations (${ordersWithPins.length})
-          </label>
-          <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
-            <input type="checkbox" checked onchange="toggleAdminPinLayer('customers', this.checked)" />
-            <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#2563eb;"></span>
-            Customer Delivery Pins (${customerPins.length})
-          </label>
-        </div>
         <p style="font-size:0.8rem; color:var(--slate-600); margin-bottom:10px;">
-          Click points on the map to outline a delivery zone (drag green dots to adjust), then click <strong>Save Delivery Zone</strong>.
+          Click points on the Mappls map to outline a delivery zone (drag markers to adjust), then click <strong>Save Delivery Zone</strong>. Showing ${ordersWithPins.length} order pins &amp; ${customerPins.length} customer pins.
         </p>
         <div id="admin-zones-map" style="height:400px; width:100%; border-radius:10px; border:1px solid var(--slate-300); position:relative; z-index:1;"></div>
         <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:6px;">
@@ -2259,6 +2369,7 @@ async function renderDeliveryZonesSection() {
             <div class="form-field"><label>Delivery Charge (₹)</label><input type="number" id="dz-fee" value="30" min="0" step="1" /></div>
             <div class="form-field"><label>Free Delivery Above (₹)</label><input type="number" id="dz-min-free" value="499" min="0" step="1" /></div>
           </div>
+          <div class="form-field"><label>Supported PIN Codes (comma-separated)</label><input type="text" id="dz-pincodes" placeholder="e.g. 638452, 638453" /></div>
           <button type="submit" class="btn btn-primary" id="dz-submit-btn" ${can('orders:manage') ? '' : 'disabled'}>Save Delivery Zone</button>
         </form>
 
@@ -2269,7 +2380,7 @@ async function renderDeliveryZonesSection() {
               <div>
                 <strong>${z.name}</strong>
                 <span class="badge badge-${z.status === 'active' ? 'green' : z.status === 'coming_soon' ? 'amber' : 'slate'}">${z.status.replace('_', ' ')}</span>
-                <div style="font-size:0.76rem; color:var(--slate-500);">Fee: ₹${z.delivery_fee} • Free ≥ ₹${z.min_free_delivery} • ${z.polygon.length} pts</div>
+                <div style="font-size:0.76rem; color:var(--slate-500);">Fee: ₹${z.delivery_fee} • Free ≥ ₹${z.min_free_delivery} • ${z.polygon.length} pts${z.supported_pincodes ? ` • PINs: ${z.supported_pincodes}` : ''}</div>
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="editDeliveryZone(${z.id})" ${can('orders:manage') ? '' : 'disabled'}>Edit</button>
@@ -2298,6 +2409,7 @@ async function renderDeliveryZonesSection() {
       color: document.getElementById('dz-color').value,
       delivery_fee: Number(document.getElementById('dz-fee').value || 0),
       min_free_delivery: Number(document.getElementById('dz-min-free').value || 0),
+      supported_pincodes: document.getElementById('dz-pincodes').value.trim(),
       polygon: drawnPolygonPoints,
     };
     try {
@@ -2322,14 +2434,14 @@ async function renderDeliveryZonesSection() {
 
   const searchInput = document.getElementById('admin-map-search');
   const resultsEl = document.getElementById('admin-search-results');
-  if (searchInput && resultsEl && window.AKSMapEngine) {
-    window.AKSMapEngine.attachAddressAutocomplete({
+  if (searchInput && resultsEl && window.AKSMappls) {
+    window.AKSMappls.attachAddressAutocomplete({
       inputEl: searchInput,
       resultsEl,
       onSelect: (place) => {
         searchInput.value = place.display_name || place.name || '';
-        if (adminZonesMap) {
-          adminZonesMap.setView([place.lat, place.lng], 15, { animate: true });
+        if (adminZonesMapHandle) {
+          adminZonesMapHandle.setView(place.lat, place.lng, 15);
         }
       },
     });
@@ -2342,72 +2454,62 @@ async function renderDeliveryZonesSection() {
   }
 
   const mapEl = document.getElementById('admin-zones-map');
-  if (!mapEl || !window.AKSMapEngine) return;
+  if (!mapEl || !window.AKSMappls) return;
 
-  if (adminZonesMap && adminZonesMap.remove) {
-    adminZonesMap.remove();
+  if (adminZonesMapHandle && adminZonesMapHandle.remove) {
+    adminZonesMapHandle.remove();
     adminZonesMap = null;
     adminZonesMapHandle = null;
   }
 
-  adminZonesMapHandle = await window.AKSMapEngine.createMap('admin-zones-map', { zoom: 13 });
-  if (adminZonesMapHandle && adminZonesMapHandle.map && window.L) {
-    const lMap = adminZonesMapHandle.map;
-    adminZonesMap = lMap;
+  adminZonesMapHandle = await window.AKSMappls.createMap('admin-zones-map', {
+    zoom: 13,
+    onClick: (lat, lng) => {
+      drawnPolygonPoints.push({ lat, lng });
+      redrawAdminPolygon();
+    },
+  });
+  if (adminZonesMapHandle && adminZonesMapHandle.map) {
+    adminZonesMap = adminZonesMapHandle.map;
 
     zones.forEach((z) => {
       if (z.polygon.length < 3) return;
       const col = z.status === 'coming_soon' ? '#f59e0b' : z.status === 'disabled' ? '#64748b' : (z.color || '#16a34a');
-      L.polygon(z.polygon.map((p) => [p.lat, p.lng]), { color: col, fillOpacity: 0.18 })
-        .bindPopup(`<strong>${z.name}</strong> (${z.status})<br/>Fee: ₹${z.delivery_fee} • Free ≥ ₹${z.min_free_delivery}`)
-        .addTo(lMap);
+      window.AKSMappls.drawPolygon(adminZonesMap, z.polygon, { color: col, fillOpacity: 0.18 });
     });
 
-    adminOrdersLayerGroup = L.layerGroup();
     ordersWithPins.forEach((o) => {
-      L.circleMarker([Number(o.delivery_lat), Number(o.delivery_lng)], {
-        radius: 7,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: '#16a34a',
-        fillOpacity: 0.95,
-      })
-        .bindPopup(`<strong>Order ${o.order_number}</strong><br/>${o.customer_name} (${o.customer_phone})<br/>${o.delivery_address}<br/>Status: ${o.status}`)
-        .addTo(adminOrdersLayerGroup);
+      window.AKSMappls.setMarker(adminZonesMap, null, {
+        lat: Number(o.delivery_lat),
+        lng: Number(o.delivery_lng),
+        draggable: false,
+        title: `Order ${o.order_number} - ${o.customer_name}`,
+      });
     });
-    adminOrdersLayerGroup.addTo(lMap);
 
-    adminCustomersLayerGroup = L.layerGroup();
     customerPins.forEach((p) => {
-      L.circleMarker([Number(p.lat), Number(p.lng)], {
-        radius: 6,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: '#2563eb',
-        fillOpacity: 0.9,
-      })
-        .bindPopup(`<strong>Customer: ${p.customer_name || p.recipient_name}</strong> (${p.label})<br/>${p.phone}<br/>${p.address_line}`)
-        .addTo(adminCustomersLayerGroup);
+      window.AKSMappls.setMarker(adminZonesMap, null, {
+        lat: Number(p.lat),
+        lng: Number(p.lng),
+        draggable: false,
+        title: `Customer: ${p.customer_name || p.recipient_name} (${p.label})`,
+      });
     });
-    adminCustomersLayerGroup.addTo(lMap);
 
-    lMap.on('click', (e) => {
-      drawnPolygonPoints.push({ lat: e.latlng.lat, lng: e.latlng.lng });
-      redrawAdminPolygon();
-    });
-    setTimeout(() => lMap.invalidateSize(), 200);
-    setTimeout(() => lMap.invalidateSize(), 550);
+    setTimeout(() => { if (adminZonesMapHandle) adminZonesMapHandle.resize(); }, 200);
   }
 }
 
 window.clearDrawnZone = () => {
   drawnPolygonPoints = [];
-  if (drawnPolygonLayer && adminZonesMap && adminZonesMap.removeLayer) {
-    adminZonesMap.removeLayer(drawnPolygonLayer);
+  if (drawnPolygonLayer && typeof drawnPolygonLayer.remove === 'function') {
+    try { drawnPolygonLayer.remove(); } catch (_) {}
     drawnPolygonLayer = null;
   }
   drawnVertexMarkers.forEach((m) => {
-    if (adminZonesMap && adminZonesMap.removeLayer) adminZonesMap.removeLayer(m);
+    if (m && typeof m.remove === 'function') {
+      try { m.remove(); } catch (_) {}
+    }
   });
   drawnVertexMarkers = [];
   const info = document.getElementById('drawn-points-info');

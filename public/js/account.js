@@ -282,9 +282,8 @@ window.switchAccTab = (tab) => {
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
           <label style="font-size:0.84rem; font-weight:700;">Pin Your Location 📍 (Tap Map or Use GPS)</label>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 Use My Current Location</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="acc-retry-gps-btn" onclick="useAccGpsLocation()" style="display:none;">🔄 Retry GPS</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="acc-sat-btn" onclick="toggleAccSatellite()">🛰️ Satellite</button>
+            <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 USE MY CURRENT LOCATION</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="acc-retry-gps-btn" onclick="useAccGpsLocation()" style="display:none;">🔄 Retry Location</button>
           </div>
         </div>
         <div style="position:relative; margin-bottom:8px;">
@@ -671,7 +670,7 @@ let cancelActiveAccGps = null;
 const accGeocodeCache = new Map();
 
 function formatAccAccuracyLabel(accuracyM) {
-  return window.AKSMapEngine ? window.AKSMapEngine.formatAccuracy(accuracyM) : `${Math.round(Number(accuracyM))} m`;
+  return window.AKSMappls ? window.AKSMappls.formatAccuracy(accuracyM) : `${Math.round(Number(accuracyM))} m`;
 }
 
 window.applyAccDetectedAddress = () => {
@@ -697,7 +696,7 @@ window.dismissAccDetectedAddress = () => {
 async function reverseGeocodeAccCoords(lat, lng) {
   const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
   if (accGeocodeCache.has(key)) return accGeocodeCache.get(key);
-  const geo = await window.AKSMapEngine.reverseGeocode(lat, lng);
+  const geo = await window.AKSMappls.reverseGeocode(lat, lng);
   if (geo) accGeocodeCache.set(key, geo);
   return geo;
 }
@@ -716,7 +715,7 @@ async function setAccMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
   if (coordsEl) coordsEl.textContent = `Pinned 📍 ${accPinnedLat}, ${accPinnedLng} (Fetching address...)`;
   if (accEl) {
     if (accPinnedAccuracyM !== null) {
-      const q = window.AKSMapEngine.getAccuracyQuality(accPinnedAccuracyM);
+      const q = window.AKSMappls.getAccuracyQuality(accPinnedAccuracyM);
       accEl.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
       accEl.textContent = `GPS Accuracy: ${q.label}`;
     } else {
@@ -725,37 +724,33 @@ async function setAccMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
     }
   }
 
-  if (accMap && window.L) {
-    if (accMarker) {
-      accMarker.setLatLng([accPinnedLat, accPinnedLng]);
-    } else {
-      accMarker = L.marker([accPinnedLat, accPinnedLng], { draggable: true, autoPan: true }).addTo(accMap);
-      accMarker.on('dragend', () => {
-        const pos = accMarker.getLatLng();
-        setAccMapPin(pos.lat, pos.lng, null, null);
-      });
-    }
-    if (accAccuracyCircle) {
-      accMap.removeLayer(accAccuracyCircle);
+  if (accMap && window.AKSMappls) {
+    accMarker = window.AKSMappls.setMarker(accMap, accMarker, {
+      lat: accPinnedLat,
+      lng: accPinnedLng,
+      draggable: true,
+      title: 'Drag to your exact house / building',
+      onDragEnd: (newLat, newLng) => setAccMapPin(newLat, newLng, null, null),
+    });
+    if (accAccuracyCircle && typeof accAccuracyCircle.remove === 'function') {
+      try { accAccuracyCircle.remove(); } catch (_) {}
       accAccuracyCircle = null;
     }
     if (accPinnedAccuracyM && accPinnedAccuracyM <= 5000) {
       const isPoor = accPinnedAccuracyM > 500;
-      accAccuracyCircle = L.circle([accPinnedLat, accPinnedLng], {
+      accAccuracyCircle = window.AKSMappls.drawCircle(accMap, {
+        lat: accPinnedLat,
+        lng: accPinnedLng,
         radius: accPinnedAccuracyM,
         color: isPoor ? '#d97706' : '#16a34a',
-        fillColor: isPoor ? '#f59e0b' : '#22c55e',
-        fillOpacity: 0.12,
-        weight: 1,
-        interactive: false,
-      }).addTo(accMap);
+      });
     }
     const targetZoom = accPinnedAccuracyM && accPinnedAccuracyM > 3000
       ? 12
       : accPinnedAccuracyM && accPinnedAccuracyM > 500
         ? 14
-        : Math.max(accMap.getZoom(), 16);
-    accMap.setView([accPinnedLat, accPinnedLng], targetZoom, { animate: true });
+        : 16;
+    if (accMapHandle) accMapHandle.setView(accPinnedLat, accPinnedLng, targetZoom);
   }
 
   try {
@@ -804,10 +799,10 @@ async function setAccMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
 
 async function initAccAddressMap() {
   const mapEl = document.getElementById('acc-address-map');
-  if (!mapEl || !window.AKSMapEngine) return;
+  if (!mapEl || !window.AKSMappls) return;
 
-  if (accMap && accMap.remove) {
-    accMap.remove();
+  if (accMapHandle && accMapHandle.remove) {
+    accMapHandle.remove();
     accMap = null;
     accMapHandle = null;
     accMarker = null;
@@ -817,7 +812,7 @@ async function initAccAddressMap() {
   const searchInput = document.getElementById('a-pincode');
   const resultsEl = document.getElementById('acc-search-results');
   if (searchInput && resultsEl) {
-    window.AKSMapEngine.attachAddressAutocomplete({
+    window.AKSMappls.attachAddressAutocomplete({
       inputEl: searchInput,
       resultsEl,
       onSelect: (place) => {
@@ -827,20 +822,15 @@ async function initAccAddressMap() {
     });
   }
 
-  accMapHandle = await window.AKSMapEngine.createMap('acc-address-map', { zoom: 13 });
+  accMapHandle = await window.AKSMappls.createMap('acc-address-map', {
+    zoom: 13,
+    onClick: (lat, lng) => setAccMapPin(lat, lng, null, null),
+  });
   if (accMapHandle && accMapHandle.map) {
     accMap = accMapHandle.map;
-    accMap.on('click', (e) => setAccMapPin(e.latlng.lat, e.latlng.lng, null, null));
-    setTimeout(() => { if (accMap) accMap.invalidateSize(); }, 200);
+    setTimeout(() => { if (accMapHandle) accMapHandle.resize(); }, 200);
   }
 }
-
-window.toggleAccSatellite = () => {
-  const btn = document.getElementById('acc-sat-btn');
-  if (!accMapHandle) return;
-  const sat = accMapHandle.toggleSatellite();
-  if (btn) btn.textContent = sat ? '🗺️ Street Map' : '🛰️ Satellite';
-};
 
 window.useAccGpsLocation = () => {
   const coordsEl = document.getElementById('acc-map-coords');
@@ -870,7 +860,7 @@ window.useAccGpsLocation = () => {
   }
   if (helpEl) helpEl.style.display = 'none';
 
-  cancelActiveAccGps = window.AKSMapEngine.requestHighAccuracyGps({
+  cancelActiveAccGps = window.AKSMappls.requestHighAccuracyGps({
     maxWaitMs: 9000,
     onProgress: (pos) => {
       const acc = Math.round(pos.coords.accuracy || 0);
@@ -887,11 +877,11 @@ window.useAccGpsLocation = () => {
         if (helpEl) {
           helpEl.style.display = 'block';
           helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAccAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry GPS</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
-            ${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}
+            <strong>Low GPS Accuracy (${formatAccAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
+            ${window.AKSMappls.getPreciseLocationInstructionsHtml()}
           `;
         }
-        showToast(`Approximate location only (${formatAccAccuracyLabel(acc)}). Retry GPS or drag pin manually.`, 'warning');
+        showToast(`Approximate location only (${formatAccAccuracyLabel(acc)}). Retry Location or drag pin manually.`, 'warning');
       } else {
         if (helpEl) helpEl.style.display = 'none';
         showToast(`GPS location detected (${formatAccAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
@@ -908,7 +898,7 @@ window.useAccGpsLocation = () => {
       }
       if (helpEl) {
         helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMapEngine.getPreciseLocationInstructionsHtml()}`;
+        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMappls.getPreciseLocationInstructionsHtml()}`;
       }
       showToast(msg, 'warning');
     },
@@ -922,14 +912,14 @@ window.lookupAccPincode = async () => {
   if (!raw || raw.length < 2) return showToast('Enter a street, building, locality, or 6-digit PIN code.', 'warning');
 
   try {
-    const places = await window.AKSMapEngine.searchAddress(raw);
+    const places = await window.AKSMappls.searchAddress(raw);
     if (Array.isArray(places) && places.length > 0) {
       if (resultsEl) resultsEl.style.display = 'none';
       const first = places[0];
       await setAccMapPin(first.lat, first.lng, { pincode: first.pincode, name: first.locality || first.name }, null);
-      showToast(`Pinned ${first.name || raw} on map!`);
+      showToast(`Pinned ${first.name || raw} on Mappls!`);
       return;
     }
   } catch (_) {}
-  showToast(`Could not find "${raw}" on map. Try another spelling or PIN code.`, 'warning');
+  showToast(`Could not find "${raw}" on Mappls. Try another spelling or PIN code.`, 'warning');
 };

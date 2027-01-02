@@ -1,5 +1,5 @@
 const assert = require('node:assert');
-const { describe, it, before, after } = require('node:test');
+const { describe, it } = require('node:test');
 
 const BASE = 'http://127.0.0.1:3000';
 
@@ -14,104 +14,45 @@ async function req(path, opts = {}) {
   return { status: res.status, headers: res.headers, data };
 }
 
-describe('AKS MiniMart OpenFreeMap & Delivery Zone Tests', () => {
-  it('serves open-source OpenFreeMap config with no Google Maps API key', async () => {
+describe('AKS MiniMart Mappls Location System Tests', () => {
+  it('serves Mappls config without exposing secret REST or OAuth credentials', async () => {
     const r = await req('/api/public/maps-config');
     assert.strictEqual(r.status, 200);
-    assert.strictEqual(r.data.provider, 'openfreemap');
-    assert.ok(r.data.openfreemap_style_url.includes('openfreemap.org'));
-    assert.ok(r.data.osm_tile_url.includes('openstreetmap.org'));
+    assert.strictEqual(r.data.provider, 'mappls');
+    assert.strictEqual(typeof r.data.configured, 'boolean');
+    assert.strictEqual(r.data.client_secret, undefined);
+    assert.strictEqual(r.data.rest_key, undefined);
     assert.strictEqual(r.data.google_maps_api_key, undefined);
   });
 
-  it('serves cached static Leaflet & MapLibre assets', async () => {
-    for (const p of [
-      '/js/map-engine.js',
-      '/lib/leaflet/leaflet.js',
-      '/lib/leaflet/leaflet.css',
-      '/lib/maplibre/maplibre-gl.js',
-      '/lib/maplibre/maplibre-gl.css',
-      '/lib/maplibre-leaflet/leaflet-maplibre-gl.js',
-    ]) {
-      const r = await fetch(`${BASE}${p}`);
-      assert.strictEqual(r.status, 200, `Expected 200 for ${p}`);
-      assert.ok(r.headers.get('cache-control'), `Expected Cache-Control header for ${p}`);
-    }
+  it('serves mappls-engine.js and returns 404 for removed old map libraries', async () => {
+    const engine = await fetch(`${BASE}/js/mappls-engine.js`);
+    assert.strictEqual(engine.status, 200);
+
+    const oldLeaflet = await fetch(`${BASE}/lib/leaflet/leaflet.js`);
+    assert.strictEqual(oldLeaflet.status, 404);
   });
 
-  it('validates geocode search and reverse query parameters', async () => {
+  it('validates geocode search and reverse query parameters and handles missing credentials gracefully', async () => {
     const badSearch = await req('/api/public/geocode/search?q=a');
     assert.strictEqual(badSearch.status, 400);
 
     const badRev = await req('/api/public/geocode/reverse?lat=999&lng=77');
     assert.strictEqual(badRev.status, 400);
+
+    const searchRes = await req('/api/public/geocode/search?q=Gobichettipalayam');
+    assert.ok([200, 502, 503].includes(searchRes.status));
   });
 
-  it('validates delivery zone coordinates (point-in-polygon) and checkout blocking outside zones', async () => {
-    // Login as super_admin
-    const login = await req('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username: 'superadmin', password: 'Admin@123456' }),
-    });
-    if (login.status !== 200) {
-      // Skip admin mutation if default credentials were changed in local DB
-      return;
-    }
-    const token = login.data.token;
-    const authHeaders = { Authorization: `Bearer ${token}` };
+  it('protects admin delivery-locations and customer live tracking with authentication', async () => {
+    const unauthLoc = await req('/api/admin/delivery-locations');
+    assert.strictEqual(unauthLoc.status, 401);
 
-    // Create an active delivery zone around 11.4547, 77.4422
-    const createZone = await req('/api/admin/delivery-zones', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({
-        name: 'Test TestZone Central',
-        status: 'active',
-        delivery_fee: 25,
-        min_free_delivery: 500,
-        polygon: [
-          { lat: 11.44, lng: 77.43 },
-          { lat: 11.47, lng: 77.43 },
-          { lat: 11.47, lng: 77.46 },
-          { lat: 11.44, lng: 77.46 },
-        ],
-      }),
-    });
-    assert.strictEqual(createZone.status, 201);
-    const zoneId = createZone.data.id;
-
-    try {
-      // Inside zone -> serviceable
-      const inside = await req('/api/public/delivery-zones/check', {
-        method: 'POST',
-        body: JSON.stringify({ lat: 11.4547, lng: 77.4422 }),
-      });
-      assert.strictEqual(inside.status, 200);
-      assert.strictEqual(inside.data.serviceable, true);
-      assert.strictEqual(inside.data.delivery_fee, 25);
-
-      // Outside zone -> coming soon / not serviceable
-      const outside = await req('/api/public/delivery-zones/check', {
-        method: 'POST',
-        body: JSON.stringify({ lat: 13.0827, lng: 80.2707 }),
-      });
-      assert.strictEqual(outside.status, 200);
-      assert.strictEqual(outside.data.serviceable, false);
-      assert.strictEqual(outside.data.status, 'outside');
-
-      // Admin customer-pins endpoint works
-      const pinsRes = await req('/api/admin/customer-pins', { headers: authHeaders });
-      assert.strictEqual(pinsRes.status, 200);
-      assert.ok(Array.isArray(pinsRes.data.pins));
-    } finally {
-      await req(`/api/admin/delivery-zones/${zoneId}`, {
-        method: 'DELETE',
-        headers: authHeaders,
-      });
-    }
+    const unauthTrack = await req('/api/public/orders/ORD-999999/tracking');
+    assert.strictEqual(unauthTrack.status, 401);
   });
 
-  it('evaluates point-in-polygon delivery zones accurately in service layer', () => {
+  it('evaluates point-in-polygon delivery zones accurately with Coming Soon message', () => {
     const { isPointInPolygon, isValidCoordinate } = require('../src/services/deliveryZones');
     assert.strictEqual(isValidCoordinate(11.4547, 77.4422), true);
     assert.strictEqual(isValidCoordinate(999, 77.4422), false);

@@ -1,94 +1,59 @@
 /**
- * AKS MiniMart – Shared Open-Source Map, GPS & Geocoding Engine
- * Uses Leaflet.js + OpenFreeMap (vector tiles via MapLibre GL) + OpenStreetMap fallback.
- * No paid Google Maps APIs or keys required.
+ * AKS MiniMart – Unified Mappls (MapmyIndia) Location, GPS & Geocoding Engine
+ * Uses official Mappls Web Maps JS v3.0 SDK + backend-proxied Mappls REST APIs.
+ * Browser Geolocation API provides actual device GPS; Mappls displays the map & Indian addresses.
  */
 (function (global) {
   'use strict';
 
-  const DEFAULT_CONFIG = {
-    provider: 'openfreemap',
-    openfreemap_style_url: 'https://tiles.openfreemap.org/styles/bright',
-    osm_tile_url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    default_center: [11.4547, 77.4422],
-  };
-
+  const DEFAULT_CENTER = [11.4547, 77.4422];
   let configPromise = null;
-  let assetsPromise = null;
+  let sdkPromise = null;
   const reverseCache = new Map();
   const searchCache = new Map();
-
-  function loadCss(href) {
-    if (document.querySelector(`link[href="${href}"]`)) return;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = href;
-    document.head.appendChild(link);
-  }
-
-  function loadScript(src) {
-    return new Promise((resolve, reject) => {
-      const existing = document.querySelector(`script[src="${src}"]`);
-      if (existing) {
-        if (existing.dataset.loaded === '1') return resolve();
-        existing.addEventListener('load', () => resolve(), { once: true });
-        existing.addEventListener('error', () => reject(new Error(`Failed to load ${src}`)), { once: true });
-        return;
-      }
-      const s = document.createElement('script');
-      s.src = src;
-      s.async = true;
-      s.onload = () => {
-        s.dataset.loaded = '1';
-        resolve();
-      };
-      s.onerror = () => reject(new Error(`Failed to load ${src}`));
-      document.head.appendChild(s);
-    });
-  }
 
   function getMapsConfig() {
     if (!configPromise) {
       configPromise = fetch('/api/public/maps-config')
-        .then((r) => (r.ok ? r.json() : DEFAULT_CONFIG))
-        .then((cfg) => ({ ...DEFAULT_CONFIG, ...(cfg || {}) }))
-        .catch(() => DEFAULT_CONFIG);
+        .then((r) => r.json())
+        .catch(() => ({
+          provider: 'mappls',
+          configured: false,
+          map_sdk_key: null,
+          default_center: DEFAULT_CENTER,
+          message: 'Unable to load Mappls configuration.',
+        }));
     }
     return configPromise;
   }
 
-  async function ensureMapAssets() {
-    if (assetsPromise) return assetsPromise;
-    assetsPromise = (async () => {
-      loadCss('/lib/leaflet/leaflet.css');
-      if (!global.L) {
-        await loadScript('/lib/leaflet/leaflet.js');
-      }
-      loadCss('/lib/maplibre/maplibre-gl.css');
-      try {
-        if (!global.maplibregl) {
-          await loadScript('/lib/maplibre/maplibre-gl.js');
-        }
-        if (global.L && !global.L.maplibreGL) {
-          await loadScript('/lib/maplibre-leaflet/leaflet-maplibre-gl.js');
-        }
-      } catch (_) {
-        // MapLibre optional: OSM raster fallback will still work seamlessly
-      }
-    })();
-    return assetsPromise;
-  }
-
-  function hasWebGL() {
-    try {
-      const canvas = document.createElement('canvas');
-      return Boolean(canvas.getContext('webgl2') || canvas.getContext('webgl'));
-    } catch (_) {
-      return false;
+  async function ensureMapplsSdk() {
+    const cfg = await getMapsConfig();
+    if (!cfg || !cfg.configured || !cfg.map_sdk_key) {
+      const err = new Error(cfg?.message || 'Mappls Map SDK key is not configured.');
+      err.code = 'MAPPLS_NOT_CONFIGURED';
+      throw err;
     }
+    if (global.mappls && global.mappls.Map) {
+      return cfg;
+    }
+    if (!sdkPromise) {
+      sdkPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = `https://sdk.mappls.com/map/sdk/web?v=3.0&access_token=${encodeURIComponent(cfg.map_sdk_key)}`;
+        s.async = true;
+        s.onload = () => {
+          if (global.mappls && global.mappls.Map) resolve(cfg);
+          else reject(new Error('Mappls SDK loaded but mappls.Map is unavailable.'));
+        };
+        s.onerror = () => reject(new Error('Failed to load Mappls Web Maps SDK.'));
+        document.head.appendChild(s);
+      });
+    }
+    return sdkPromise;
   }
 
-  function showLoadingOverlay(containerEl, text = 'Loading map...') {
+  function showLoadingOverlay(containerEl, text = 'Loading Mappls...') {
     if (!containerEl) return () => {};
     if (getComputedStyle(containerEl).position === 'static') {
       containerEl.style.position = 'relative';
@@ -104,7 +69,7 @@
         'display:flex',
         'align-items:center',
         'justify-content:center',
-        'background:rgba(248,250,252,0.86)',
+        'background:rgba(248,250,252,0.88)',
         'backdrop-filter:blur(2px)',
         'font-size:0.84rem',
         'font-weight:600',
@@ -114,148 +79,121 @@
       ].join(';');
       containerEl.appendChild(overlay);
     }
-    overlay.innerHTML = `<span style="padding:6px 12px;background:#fff;border:1px solid #cbd5e1;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,0.08);">🗺️ ${text}</span>`;
+    overlay.innerHTML = `<span style="padding:6px 12px;background:#fff;border:1px solid #cbd5e1;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,0.08);">🗺️ ${escapeHtml(text)}</span>`;
     overlay.style.display = 'flex';
     return () => {
-      if (overlay && overlay.parentNode) {
-        overlay.style.display = 'none';
-      }
+      if (overlay && overlay.parentNode) overlay.style.display = 'none';
     };
   }
 
-  /**
-   * Initializes a fast Leaflet map backed by OpenFreeMap vector tiles (with automatic OSM raster fallback).
-   */
   async function createMap(containerId, options = {}) {
     const containerEl = typeof containerId === 'string' ? document.getElementById(containerId) : containerId;
     if (!containerEl) return null;
 
-    const hideLoading = showLoadingOverlay(containerEl, 'Loading OpenFreeMap...');
-    const [cfg] = await Promise.all([getMapsConfig(), ensureMapAssets()]);
+    const hideLoading = showLoadingOverlay(containerEl, 'Loading Mappls...');
+    try {
+      const cfg = await ensureMapplsSdk();
+      const center = options.center || cfg.default_center || DEFAULT_CENTER;
+      const zoom = options.zoom || 13;
 
-    if (!global.L) {
+      const map = new global.mappls.Map(containerEl.id, {
+        center: [Number(center[0]), Number(center[1])],
+        zoom,
+        zoomControl: true,
+        location: false,
+      });
+
+      const finish = () => hideLoading();
+      if (map && typeof map.addListener === 'function') {
+        map.addListener('load', finish);
+      }
+      setTimeout(finish, 2500);
+
+      if (options.onClick && map && typeof map.addListener === 'function') {
+        map.addListener('click', (e) => {
+          const lat = e?.lngLat?.lat ?? e?.latlng?.lat;
+          const lng = e?.lngLat?.lng ?? e?.latlng?.lng;
+          if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+            options.onClick(Number(lat), Number(lng));
+          }
+        });
+      }
+
+      return {
+        map,
+        setView(lat, lng, z) {
+          try {
+            if (typeof map.setCenter === 'function') map.setCenter([Number(lat), Number(lng)]);
+            if (z && typeof map.setZoom === 'function') map.setZoom(z);
+          } catch (_) {}
+        },
+        resize() {
+          try {
+            if (typeof map.resize === 'function') map.resize();
+          } catch (_) {}
+        },
+        remove() {
+          try {
+            if (typeof map.remove === 'function') map.remove();
+          } catch (_) {}
+        },
+      };
+    } catch (err) {
       hideLoading();
-      containerEl.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#991b1b;font-size:0.86rem;padding:16px;text-align:center;">Map engine failed to load. Please check your connection and refresh.</div>';
+      containerEl.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;padding:16px;text-align:center;color:#991b1b;background:#fef2f2;border-radius:10px;font-size:0.84rem;font-weight:600;">${escapeHtml(err.message || 'Mappls map could not be initialized.')}</div>`;
       return null;
     }
+  }
 
-    const center = options.center || cfg.default_center || [11.4547, 77.4422];
-    const zoom = options.zoom || 13;
-
-    const map = global.L.map(containerEl, {
-      center,
-      zoom,
-      zoomControl: true,
-      tap: true,
-      touchZoom: true,
-      dragging: true,
-      inertia: true,
-      inertiaDeceleration: 3000,
-      bounceAtZoomLimits: false,
-      zoomAnimation: true,
-      fadeAnimation: true,
-      markerZoomAnimation: true,
-      preferCanvas: true,
-    });
-
-    const osmAttr = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
-    const ofmAttr = `&copy; <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> &copy; OpenMapTiles ${osmAttr}`;
-
-    const osmRasterLayer = global.L.tileLayer(cfg.osm_tile_url, {
-      attribution: osmAttr,
-      maxZoom: 19,
-      updateWhenIdle: false,
-      keepBuffer: 2,
-    });
-
-    const satelliteLayer = global.L.tileLayer(
-      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      {
-        attribution: '&copy; Esri World Imagery',
-        maxZoom: 19,
-      }
-    );
-
-    let streetLayer = osmRasterLayer;
-    let usingVector = false;
-
-    if (hasWebGL() && global.maplibregl && global.L.maplibreGL) {
-      try {
-        const vectorLayer = global.L.maplibreGL({
-          style: cfg.openfreemap_style_url,
-          attribution: ofmAttr,
-          interactive: false,
-        });
-        streetLayer = vectorLayer;
-        usingVector = true;
-      } catch (_) {
-        streetLayer = osmRasterLayer;
-        usingVector = false;
-      }
+  function setMarker(map, existingMarker, { lat, lng, draggable = false, onDragEnd, title = '' }) {
+    if (!map || !global.mappls || !global.mappls.Marker) return null;
+    const pos = { lat: Number(lat), lng: Number(lng) };
+    if (existingMarker && typeof existingMarker.setPosition === 'function') {
+      existingMarker.setPosition(pos);
+      return existingMarker;
     }
-
-    streetLayer.addTo(map);
-
-    let settled = false;
-    const finishLoading = () => {
-      if (settled) return;
-      settled = true;
-      hideLoading();
-    };
-
-    const fallbackToRaster = () => {
-      if (usingVector && streetLayer !== osmRasterLayer) {
-        usingVector = false;
-        try {
-          if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
-        } catch (_) {}
-        streetLayer = osmRasterLayer;
-        streetLayer.addTo(map);
-      }
-      finishLoading();
-    };
-
-    if (usingVector && streetLayer.getMaplibreMap) {
-      const glMap = streetLayer.getMaplibreMap();
-      if (glMap) {
-        glMap.once('load', finishLoading);
-        glMap.once('error', fallbackToRaster);
-      }
-      setTimeout(() => {
-        if (!settled) {
-          const gl = streetLayer.getMaplibreMap && streetLayer.getMaplibreMap();
-          if (gl && gl.loaded && gl.loaded()) finishLoading();
-          else finishLoading(); // Hide spinner even on slow connections so map remains usable
-        }
-      }, 3500);
-    } else {
-      osmRasterLayer.once('load', finishLoading);
-      setTimeout(finishLoading, 2500);
-    }
-
-    const layerState = {
+    const marker = new global.mappls.Marker({
       map,
-      getStreetLayer: () => streetLayer,
-      satelliteLayer,
-      isSatellite: false,
-      toggleSatellite() {
-        this.isSatellite = !this.isSatellite;
-        if (this.isSatellite) {
-          if (map.hasLayer(streetLayer)) map.removeLayer(streetLayer);
-          satelliteLayer.addTo(map);
-        } else {
-          if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
-          streetLayer.addTo(map);
-        }
-        return this.isSatellite;
-      },
-    };
-
-    map.whenReady(() => {
-      setTimeout(() => map.invalidateSize(), 120);
+      position: pos,
+      draggable,
+      title,
     });
+    if (draggable && onDragEnd && typeof marker.addListener === 'function') {
+      marker.addListener('dragend', () => {
+        const p = typeof marker.getPosition === 'function' ? marker.getPosition() : null;
+        if (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))) {
+          onDragEnd(Number(p.lat), Number(p.lng));
+        }
+      });
+    }
+    return marker;
+  }
 
-    return layerState;
+  function drawPolygon(map, points, { color = '#16a34a', fillOpacity = 0.16, strokeWeight = 2 } = {}) {
+    if (!map || !global.mappls || !global.mappls.Polygon || !Array.isArray(points) || points.length < 3) return null;
+    return new global.mappls.Polygon({
+      map,
+      paths: points.map((p) => ({ lat: Number(p.lat), lng: Number(p.lng) })),
+      strokeColor: color,
+      strokeOpacity: 0.85,
+      strokeWeight,
+      fillColor: color,
+      fillOpacity,
+    });
+  }
+
+  function drawCircle(map, { lat, lng, radius, color = '#16a34a' }) {
+    if (!map || !global.mappls || !global.mappls.Circle) return null;
+    return new global.mappls.Circle({
+      map,
+      center: [Number(lat), Number(lng)],
+      radius: Number(radius),
+      strokeColor: color,
+      strokeOpacity: 0.6,
+      strokeWeight: 1,
+      fillColor: color,
+      fillOpacity: 0.12,
+    });
   }
 
   function formatAccuracy(accuracyM) {
@@ -278,14 +216,10 @@
       '<strong>How to enable Precise GPS Location:</strong><br/>',
       '• <strong>Android (Chrome / Brave):</strong> Settings → Location → App permissions → Browser → Allow &amp; enable <em>Use precise location</em>.<br/>',
       '• <strong>iPhone (Safari / Chrome / Brave):</strong> Settings → Privacy &amp; Security → Location Services → Browser → <em>While Using</em> &amp; turn ON <em>Precise Location</em>.<br/>',
-      '• <strong>Desktop:</strong> Laptops/PCs without GPS hardware often return IP-based coordinates (±10–100 km). Search your address or drag the pin manually.',
+      '• <strong>Desktop:</strong> Laptops/PCs without GPS hardware often return IP-based coordinates. Search your address or adjust the pin manually.',
     ].join('');
   }
 
-  /**
-   * Genuine high-accuracy GPS acquisition using watchPosition warm-up
-   * to avoid locking onto stale/coarse ±100,000m IP readings when real GPS is available.
-   */
   function requestHighAccuracyGps({ onProgress, onSuccess, onError, maxWaitMs = 9000 } = {}) {
     if (!navigator.geolocation) {
       onError && onError({ code: 0, message: 'GPS is not supported on this device/browser. Search your address or tap the map.' });
@@ -330,11 +264,11 @@
           const err = fbErr || origErr;
           let msg = 'Unable to detect GPS location.';
           if (err && err.code === 1) {
-            msg = 'Location permission denied. Allow Location in browser settings, then click Retry GPS.';
+            msg = 'Location permission denied. Allow Location in browser settings, then click Retry Location.';
           } else if (err && err.code === 2) {
-            msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry GPS or move the pin manually.';
+            msg = 'GPS position unavailable. Turn on device Location/GPS, then click Retry Location or move the pin manually.';
           } else if (err && err.code === 3) {
-            msg = 'GPS request timed out. Move near a window or outdoors and click Retry GPS, or search/tap the map.';
+            msg = 'GPS request timed out. Move near a window or outdoors and click Retry Location, or search/tap the map.';
           }
           onError && onError({ code: err ? err.code : 0, message: msg });
         },
@@ -345,9 +279,7 @@
     const fail = (err) => {
       if (finished) return;
       if (bestPos) {
-        finished = true;
-        cleanup();
-        onSuccess && onSuccess(bestPos);
+        finalize(bestPos);
         return;
       }
       if (err && err.code === 1) {
@@ -355,7 +287,7 @@
         cleanup();
         onError && onError({
           code: 1,
-          message: 'Location permission denied. Allow Location in browser settings, then click Retry GPS.',
+          message: 'Location permission denied. Allow Location in browser settings, then click Retry Location.',
         });
         return;
       }
@@ -376,16 +308,12 @@
           bestPos = pos;
         }
         onProgress && onProgress(pos);
-        // Lock immediately once we have a genuine GPS fix (<= 45m)
         if (Number.isFinite(acc) && acc <= 45) {
           finalize(pos);
         }
       },
       (err) => {
-        // Permission denied should fail immediately; transient unavailable/timeout waits for timer or fallback
-        if (err && err.code === 1) {
-          fail(err);
-        }
+        if (err && err.code === 1) fail(err);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
@@ -489,8 +417,11 @@
       .replace(/"/g, '&quot;');
   }
 
-  global.AKSMapEngine = {
+  global.AKSMappls = {
     createMap,
+    setMarker,
+    drawPolygon,
+    drawCircle,
     getMapsConfig,
     formatAccuracy,
     getAccuracyQuality,

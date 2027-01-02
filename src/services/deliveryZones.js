@@ -107,7 +107,7 @@ function evaluateDeliveryLocation(lat, lng) {
         zones_configured: true,
         status: 'coming_soon',
         zone: { id: zone.id, name: zone.name },
-        message: 'Sorry! Delivery is not currently available at your selected location. This area is coming soon.',
+        message: 'Coming Soon – Delivery is not currently available in your location.',
       };
     }
   }
@@ -117,7 +117,7 @@ function evaluateDeliveryLocation(lat, lng) {
     zones_configured: true,
     status: 'outside',
     zone: null,
-    message: 'Sorry! Delivery is not currently available at your selected location. This area is coming soon.',
+    message: 'Coming Soon – Delivery is not currently available in your location.',
   };
 }
 

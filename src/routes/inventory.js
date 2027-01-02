@@ -271,6 +271,9 @@ router.patch('/orders/:id/status', requirePermission('orders:manage'), (req, res
       }
     }
     db.prepare('UPDATE orders SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(status, order.id);
+    if (status === 'delivered' || status === 'cancelled') {
+      db.prepare('UPDATE delivery_tracking SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?').run(order.id);
+    }
   });
 
   tx();
@@ -566,7 +569,102 @@ router.get('/customer-pins', requirePermission('dashboard:view'), (req, res) => 
   res.json({ pins });
 });
 
-// Delivery Zones Management (Polygon geofencing)
+// Admin Delivery Locations Management (authenticated admins only)
+router.get('/delivery-locations', requirePermission('dashboard:view'), (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const status = String(req.query.status || '').trim();
+  const pincode = String(req.query.pincode || '').trim();
+
+  const orders = db.prepare(`
+    SELECT o.id, o.order_number, o.customer_id, o.customer_name, o.customer_phone,
+           o.delivery_location, o.delivery_address, o.delivery_lat, o.delivery_lng,
+           o.delivery_accuracy_m, o.delivery_landmark, o.delivery_instructions,
+           o.delivery_zone_id, o.delivery_zone_name, o.delivery_fee, o.total_amount,
+           o.status, o.created_at,
+           dt.lat as track_lat, dt.lng as track_lng, dt.is_active as track_active,
+           dt.driver_name, dt.driver_phone, dt.updated_at as track_updated_at
+    FROM orders o
+    LEFT JOIN delivery_tracking dt ON dt.order_id = o.id
+    ORDER BY o.created_at DESC
+    LIMIT 200
+  `).all();
+
+  const customerAddresses = db.prepare(`
+    SELECT ca.*, c.full_name as customer_name, c.email as customer_email
+    FROM customer_addresses ca
+    JOIN customers c ON c.id = ca.customer_id
+    WHERE c.is_active = 1
+    ORDER BY ca.is_default DESC, ca.id DESC
+    LIMIT 200
+  `).all();
+
+  const filteredOrders = orders.filter((o) => {
+    if (status && o.status !== status) return false;
+    if (pincode && !`${o.delivery_address} ${o.delivery_location}`.includes(pincode)) return false;
+    if (q) {
+      const hay = `${o.order_number} ${o.customer_name} ${o.customer_phone} ${o.delivery_address} ${o.delivery_location} ${o.delivery_landmark || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const filteredCustomers = customerAddresses.filter((ca) => {
+    if (pincode && !`${ca.pincode || ''} ${ca.address_line} ${ca.delivery_location}`.includes(pincode)) return false;
+    if (q) {
+      const hay = `${ca.customer_name || ''} ${ca.recipient_name} ${ca.phone} ${ca.address_line} ${ca.delivery_location} ${ca.pincode || ''} ${ca.landmark || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  res.json({ orders: filteredOrders, customer_addresses: filteredCustomers });
+});
+
+// Live Delivery Person Tracking (Admin / Delivery Staff)
+router.post('/orders/:id/tracking', requirePermission('orders:manage'), (req, res) => {
+  const order = db.prepare('SELECT id, order_number, status FROM orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  if (order.status === 'delivered' || order.status === 'cancelled') {
+    return res.status(400).json({ error: 'Cannot share live location for a completed or cancelled order.' });
+  }
+
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  const accuracy_m = req.body?.accuracy_m !== undefined && Number.isFinite(Number(req.body.accuracy_m))
+    ? Number(req.body.accuracy_m)
+    : null;
+  const driver_name = req.body?.driver_name ? String(req.body.driver_name).trim() : (req.admin.full_name || req.admin.username);
+  const driver_phone = req.body?.driver_phone ? String(req.body.driver_phone).trim() : null;
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return res.status(400).json({ error: 'Valid GPS latitude and longitude are required.' });
+  }
+
+  db.prepare(`
+    INSERT INTO delivery_tracking (order_id, order_number, driver_name, driver_phone, lat, lng, accuracy_m, is_active, updated_by_admin_id, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(order_id) DO UPDATE SET
+      driver_name = excluded.driver_name,
+      driver_phone = excluded.driver_phone,
+      lat = excluded.lat,
+      lng = excluded.lng,
+      accuracy_m = excluded.accuracy_m,
+      is_active = 1,
+      updated_by_admin_id = excluded.updated_by_admin_id,
+      updated_at = CURRENT_TIMESTAMP
+  `).run(order.id, order.order_number, driver_name, driver_phone, lat, lng, accuracy_m, req.admin.id);
+
+  res.json({ ok: true, order_number: order.order_number, lat, lng, accuracy_m });
+});
+
+router.post('/orders/:id/tracking/stop', requirePermission('orders:manage'), (req, res) => {
+  const order = db.prepare('SELECT id, order_number FROM orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+  db.prepare('UPDATE delivery_tracking SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE order_id = ?').run(order.id);
+  res.json({ ok: true, order_number: order.order_number });
+});
+
+// Delivery Zones Management (Polygon geofencing + supported PIN codes)
 router.get('/delivery-zones', requirePermission('dashboard:view'), (req, res) => {
   const zones = db.prepare('SELECT * FROM delivery_zones ORDER BY id DESC').all().map((z) => {
     let polygon = [];
@@ -577,7 +675,7 @@ router.get('/delivery-zones', requirePermission('dashboard:view'), (req, res) =>
 });
 
 router.post('/delivery-zones', requirePermission('orders:manage'), (req, res) => {
-  const { name, status = 'active', delivery_fee = 30, min_free_delivery = 499, polygon, color = '#16a34a' } = req.body || {};
+  const { name, status = 'active', delivery_fee = 30, min_free_delivery = 499, supported_pincodes = '', polygon, color = '#16a34a' } = req.body || {};
   if (!name || !Array.isArray(polygon) || polygon.length < 3) {
     return res.status(400).json({ error: 'Zone name and a polygon with at least 3 points are required.' });
   }
@@ -592,9 +690,9 @@ router.post('/delivery-zones', requirePermission('orders:manage'), (req, res) =>
   const minFree = Math.max(0, Number(min_free_delivery) || 0);
 
   const r = db.prepare(`
-    INSERT INTO delivery_zones (name, status, delivery_fee, min_free_delivery, polygon_json, color, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(String(name).trim(), validStatus, fee, minFree, JSON.stringify(cleanPoly), String(color || '#16a34a'), req.admin.id);
+    INSERT INTO delivery_zones (name, status, delivery_fee, min_free_delivery, supported_pincodes, polygon_json, color, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(String(name).trim(), validStatus, fee, minFree, String(supported_pincodes || '').trim(), JSON.stringify(cleanPoly), String(color || '#16a34a'), req.admin.id);
 
   logAudit(req.admin, 'create_delivery_zone', 'delivery_zone', r.lastInsertRowid, null, { name, status: validStatus, delivery_fee: fee }, req);
   res.status(201).json({ id: r.lastInsertRowid });
@@ -604,10 +702,11 @@ router.put('/delivery-zones/:id', requirePermission('orders:manage'), (req, res)
   const existing = db.prepare('SELECT * FROM delivery_zones WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Delivery zone not found.' });
 
-  const { name, status, delivery_fee, min_free_delivery, polygon, color } = req.body || {};
+  const { name, status, delivery_fee, min_free_delivery, supported_pincodes, polygon, color } = req.body || {};
   const nextStatus = status && ['active', 'disabled', 'coming_soon'].includes(status) ? status : existing.status;
   const nextFee = delivery_fee !== undefined ? Math.max(0, Number(delivery_fee) || 0) : existing.delivery_fee;
   const nextMinFree = min_free_delivery !== undefined ? Math.max(0, Number(min_free_delivery) || 0) : existing.min_free_delivery;
+  const nextPincodes = supported_pincodes !== undefined ? String(supported_pincodes || '').trim() : (existing.supported_pincodes || '');
   let nextPolyJson = existing.polygon_json;
   if (Array.isArray(polygon) && polygon.length >= 3) {
     const cleanPoly = polygon
@@ -618,13 +717,14 @@ router.put('/delivery-zones/:id', requirePermission('orders:manage'), (req, res)
 
   db.prepare(`
     UPDATE delivery_zones
-    SET name = ?, status = ?, delivery_fee = ?, min_free_delivery = ?, polygon_json = ?, color = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, status = ?, delivery_fee = ?, min_free_delivery = ?, supported_pincodes = ?, polygon_json = ?, color = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).run(
     name ? String(name).trim() : existing.name,
     nextStatus,
     nextFee,
     nextMinFree,
+    nextPincodes,
     nextPolyJson,
     color ? String(color) : existing.color,
     existing.id

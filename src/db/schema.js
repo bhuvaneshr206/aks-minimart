@@ -641,7 +641,24 @@ function initSchema() {
 
     CREATE INDEX IF NOT EXISTS idx_pay_intents_gw ON payment_intents(gateway_order_id);
     CREATE INDEX IF NOT EXISTS idx_pay_tx_order ON payment_transactions(order_id);
+
+    CREATE TABLE IF NOT EXISTS delivery_tracking (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL UNIQUE,
+      order_number TEXT NOT NULL,
+      driver_name TEXT,
+      driver_phone TEXT,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      accuracy_m REAL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      updated_by_admin_id INTEGER,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+    );
   `);
+
+  safeAddColumn('delivery_zones', "supported_pincodes TEXT DEFAULT ''");
 }
 
 module.exports = { db, initSchema };
