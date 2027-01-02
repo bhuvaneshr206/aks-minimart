@@ -348,7 +348,11 @@ function applyAdminBrand(brand) {
   const markEl = document.getElementById('admin-brand-mark');
   const imgEl = document.getElementById('admin-brand-logo-img');
   if (nameEl && brand.store_name) nameEl.textContent = brand.store_name;
-  if (brand.logo_url && imgEl && markEl) {
+  if (brand.logo_url && !brand.logo_url.startsWith('/uploads/') && imgEl && markEl) {
+    imgEl.onerror = () => {
+      imgEl.style.display = 'none';
+      markEl.style.display = 'flex';
+    };
     imgEl.src = brand.logo_url;
     imgEl.style.display = 'block';
     markEl.style.display = 'none';
