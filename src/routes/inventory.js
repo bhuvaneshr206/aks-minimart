@@ -420,6 +420,16 @@ router.patch('/orders/:id/verify-payment', requirePermission('orders:manage'), (
   res.json({ ok: true, payment_status: 'bank_verified', bank_name: bankLabel });
 });
 
+router.delete('/orders/:id', requirePermission('orders:manage'), (req, res) => {
+  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  db.prepare('DELETE FROM order_items WHERE order_id = ?').run(order.id);
+  db.prepare('DELETE FROM orders WHERE id = ?').run(order.id);
+  logAudit(req.admin, 'delete_order', 'order', order.id, { order_number: order.order_number, total_amount: order.total_amount }, null, req);
+  res.json({ ok: true });
+});
+
 router.get('/payment-transactions', requirePermission('dashboard:view'), (req, res) => {
   const transactions = db.prepare(`
     SELECT pt.*, c.full_name as customer_name, c.email as customer_email, c.mobile as customer_mobile

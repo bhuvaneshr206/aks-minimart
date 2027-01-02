@@ -1909,21 +1909,35 @@ async function renderSuppliersSection() {
 }
 
 // ---------------- 6. ORDERS ----------------
-async function renderOrdersSection() {
+async function renderOrdersSection(filterMode = 'all') {
   const el = document.getElementById('admin-content');
   const data = await api('/api/admin/orders');
+  const allOrders = data.orders || [];
+  const currentCount = allOrders.filter((o) => ['placed', 'preparing', 'out_for_delivery'].includes(o.status)).length;
+  const historyCount = allOrders.filter((o) => ['delivered', 'cancelled'].includes(o.status)).length;
+  const filtered = allOrders.filter((o) => {
+    if (filterMode === 'current') return ['placed', 'preparing', 'out_for_delivery'].includes(o.status);
+    if (filterMode === 'history') return ['delivered', 'cancelled'].includes(o.status);
+    return true;
+  });
+
   el.innerHTML = `
     <div class="panel">
-      <div class="panel-header">
-        <h3 class="panel-title">Orders Management (${data.orders.length})</h3>
+      <div class="panel-header" style="flex-wrap:wrap; gap:10px;">
+        <h3 class="panel-title">Orders Management (${allOrders.length})</h3>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-${filterMode === 'all' ? 'primary' : 'secondary'} btn-sm" onclick="renderOrdersSection('all')">All (${allOrders.length})</button>
+          <button type="button" class="btn btn-${filterMode === 'current' ? 'primary' : 'secondary'} btn-sm" onclick="renderOrdersSection('current')">Current Orders (${currentCount})</button>
+          <button type="button" class="btn btn-${filterMode === 'history' ? 'primary' : 'secondary'} btn-sm" onclick="renderOrdersSection('history')">Order History (${historyCount})</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Order #</th><th>Customer</th><th>Delivery Address</th><th>Items</th><th>Total</th><th>Payment &amp; Bank Status</th><th>Order Status</th><th>Update</th></tr></thead>
           <tbody>
-            ${data.orders.map((o) => `
+            ${filtered.length === 0 ? '<tr><td colspan="8" style="text-align:center; color:var(--slate-500); padding:18px;">No orders in this view.</td></tr>' : filtered.map((o) => `
               <tr>
-                <td><strong>${o.order_number}</strong></td>
+                <td><strong>${o.order_number}</strong><div style="font-size:0.72rem; color:var(--slate-500);">${o.created_at || ''}</div></td>
                 <td>${o.customer_name}<div style="font-size:0.75rem; color:var(--slate-500);">${o.customer_phone}</div></td>
                 <td>
                   <div>${o.delivery_location}</div>
@@ -1936,17 +1950,20 @@ async function renderOrdersSection() {
                 <td>
                   <div style="font-size:0.8rem; font-weight:600;">${o.payment_method || 'COD'}</div>
                   ${o.payment_ref ? `<div style="font-size:0.74rem; color:var(--slate-500);">Ref: ${o.payment_ref}</div>` : ''}
-                  <span class="badge badge-${o.payment_status === 'bank_verified' ? 'green' : 'amber'}" style="margin-top:4px;">${(o.payment_status || 'pending').replace(/_/g, ' ')}</span>
-                  ${can('orders:manage') && o.payment_status !== 'bank_verified' ? `
+                  <span class="badge badge-${o.payment_status === 'bank_verified' || o.payment_status === 'paid' ? 'green' : 'amber'}" style="margin-top:4px;">${(o.payment_status || 'pending').replace(/_/g, ' ')}</span>
+                  ${can('orders:manage') && o.payment_status !== 'bank_verified' && o.payment_status !== 'paid' ? `
                     <div style="margin-top:4px;"><button class="btn btn-outline-green btn-sm" onclick="verifyBankPayment(${o.id})">✅ Confirm Bank Payment</button></div>
                   ` : ''}
                 </td>
                 <td><span class="badge badge-${o.status === 'cancelled' ? 'red' : 'green'}">${o.status.replace(/_/g, ' ')}</span></td>
                 <td>
                   ${can('orders:manage') ? `
-                    <select onchange="updateOrderStatus(${o.id}, this.value, ${Boolean(o.delivery_otp)})" style="padding:4px 8px; border-radius:6px;">
-                      ${['placed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
-                    </select>
+                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                      <select onchange="updateOrderStatus(${o.id}, this.value, ${Boolean(o.delivery_otp)})" style="padding:4px 8px; border-radius:6px;">
+                        ${['placed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'].map((s) => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                      </select>
+                      ${adminState.user && adminState.user.role === 'super_admin' ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteAdminOrder(${o.id}, '${o.order_number}')" title="Delete Order">🗑️</button>` : ''}
+                    </div>
                   ` : '-'}
                 </td>
               </tr>`).join('')}
@@ -1956,6 +1973,17 @@ async function renderOrdersSection() {
     </div>
   `;
 }
+
+window.deleteAdminOrder = async (orderId, orderNumber) => {
+  if (!confirm(`Delete order ${orderNumber} from history? This cannot be undone.`)) return;
+  try {
+    await api(`/api/admin/orders/${orderId}`, { method: 'DELETE' });
+    showToast(`Order ${orderNumber} deleted.`);
+    renderOrdersSection();
+  } catch (err) {
+    showToast(err.message || 'Failed to delete order', 'error');
+  }
+};
 
 window.verifyBankPayment = async (orderId) => {
   try {
