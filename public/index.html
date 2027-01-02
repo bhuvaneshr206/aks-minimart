@@ -192,6 +192,15 @@
           </div>
         </div>
 
+        <div id="saved-address-choice" style="display:none; background:var(--green-50); border:1px solid var(--green-200); border-radius:10px; padding:10px 12px;">
+          <div style="font-size:0.8rem; font-weight:700; color:var(--green-900); margin-bottom:6px;">📍 Saved Delivery Address</div>
+          <div id="saved-address-preview" style="font-size:0.82rem; color:var(--slate-700); margin-bottom:8px;"></div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" id="use-prev-addr-btn" onclick="selectSavedAddressMode(true)">✅ Use Previous Address</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="use-new-addr-btn" onclick="selectSavedAddressMode(false)">➕ Use New Address</button>
+          </div>
+        </div>
+
         <div>
           <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Door No. / Street / House Name (Optional)</label>
           <input type="text" id="cust-street" placeholder="e.g. 12/A, Gandhi Nagar Street" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
@@ -300,6 +309,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/js/store.js?v=9"></script>
+  <script src="/js/store.js?v=10"></script>
 </body>
 </html>

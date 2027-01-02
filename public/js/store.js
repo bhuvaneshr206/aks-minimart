@@ -638,17 +638,61 @@ async function openCheckoutModal() {
   loginGate.style.display = 'none';
   form.style.display = 'flex';
   state.customerEmail = (loggedInCustomer.email || '').toLowerCase();
+  const savedCheckout = (() => {
+    try { return JSON.parse(localStorage.getItem('aks_saved_checkout') || 'null'); } catch (_) { return null; }
+  })();
+
   if (!document.getElementById('cust-name').value) {
-    document.getElementById('cust-name').value = loggedInCustomer.full_name || '';
+    document.getElementById('cust-name').value = (savedCheckout && savedCheckout.customer_name) || loggedInCustomer.full_name || '';
   }
-  if (!document.getElementById('cust-phone').value && loggedInCustomer.mobile) {
-    document.getElementById('cust-phone').value = loggedInCustomer.mobile;
+  if (!document.getElementById('cust-phone').value) {
+    document.getElementById('cust-phone').value = (savedCheckout && savedCheckout.customer_phone) || loggedInCustomer.mobile || '';
+  }
+
+  const choiceBox = document.getElementById('saved-address-choice');
+  const previewEl = document.getElementById('saved-address-preview');
+  if (savedCheckout && savedCheckout.village && choiceBox && previewEl) {
+    choiceBox.style.display = 'block';
+    previewEl.textContent = `${savedCheckout.delivery_address || ''} • Mobile: ${savedCheckout.customer_phone || ''}`;
+    window.selectSavedAddressMode(true);
+  } else if (choiceBox) {
+    choiceBox.style.display = 'none';
   }
 
   await loadCheckoutPaymentOptions();
   updateCheckoutSummaryWithZone();
   handlePaymentMethodChange();
 }
+
+window.selectSavedAddressMode = (usePrevious) => {
+  const prevBtn = document.getElementById('use-prev-addr-btn');
+  const newBtn = document.getElementById('use-new-addr-btn');
+  if (prevBtn) prevBtn.className = usePrevious ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+  if (newBtn) newBtn.className = !usePrevious ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+
+  const fields = ['cust-street', 'cust-village', 'cust-city', 'cust-post', 'cust-taluk', 'cust-district', 'cust-pincode', 'cust-landmark', 'cust-instructions'];
+  if (usePrevious) {
+    try {
+      const s = JSON.parse(localStorage.getItem('aks_saved_checkout') || 'null');
+      if (s) {
+        if (document.getElementById('cust-street')) document.getElementById('cust-street').value = s.street || '';
+        if (document.getElementById('cust-village')) document.getElementById('cust-village').value = s.village || '';
+        if (document.getElementById('cust-city')) document.getElementById('cust-city').value = s.city || '';
+        if (document.getElementById('cust-post')) document.getElementById('cust-post').value = s.post || '';
+        if (document.getElementById('cust-taluk')) document.getElementById('cust-taluk').value = s.taluk || '';
+        if (document.getElementById('cust-district')) document.getElementById('cust-district').value = s.district || '';
+        if (document.getElementById('cust-pincode')) document.getElementById('cust-pincode').value = s.pincode || '';
+        if (document.getElementById('cust-landmark')) document.getElementById('cust-landmark').value = s.landmark || '';
+        if (document.getElementById('cust-instructions')) document.getElementById('cust-instructions').value = s.instructions || '';
+      }
+    } catch (_) {}
+  } else {
+    fields.forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    });
+  }
+};
 
 document.getElementById('proceed-checkout-btn').addEventListener('click', openCheckoutModal);
 
@@ -703,6 +747,20 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
         saved.unshift(entry);
         localStorage.setItem('aks_my_orders', JSON.stringify(saved.slice(0, 100)));
       }
+      localStorage.setItem('aks_saved_checkout', JSON.stringify({
+        customer_name: entry.customer_name,
+        customer_phone: entry.customer_phone,
+        street: addrSnap.street,
+        village: addrSnap.village,
+        city: addrSnap.city,
+        post: addrSnap.post,
+        taluk: addrSnap.taluk,
+        district: addrSnap.district,
+        pincode: addrSnap.pincode,
+        landmark: document.getElementById('cust-landmark')?.value.trim() || '',
+        instructions: document.getElementById('cust-instructions')?.value.trim() || '',
+        delivery_address: addrSnap.delivery_address,
+      }));
     } catch (_) {}
     state.cart = [];
     saveCart();
