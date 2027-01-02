@@ -2594,14 +2594,32 @@ window.uploadBrandLogo = async () => {
   fd.append('image', compressed);
   try {
     const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
-    document.getElementById('bs-logo-url').value = data.image_url;
+    const logoInput = document.getElementById('bs-logo-url');
+    if (logoInput) logoInput.value = data.image_url;
     const prev = document.getElementById('bs-logo-preview');
     if (prev) {
       prev.src = data.image_url;
       prev.style.display = 'block';
     }
+
+    // Persist the logo immediately. Previously the upload only filled the form;
+    // refreshing before clicking Save discarded the new logo.
+    const saved = await api('/api/admin/brand-settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        store_name: document.getElementById('bs-name').value,
+        tagline: document.getElementById('bs-tagline').value,
+        logo_url: data.image_url,
+        support_phone: document.getElementById('bs-phone').value,
+        support_email: document.getElementById('bs-email').value,
+        support_hours: document.getElementById('bs-hours').value,
+        delivery_eta_text: document.getElementById('bs-eta').value,
+      }),
+    });
+    applyAdminBrand(saved.brand);
     fileInput.value = '';
-    showToast('Logo uploaded & compressed! Click Save Brand & Customer Care Settings.');
+    showToast('Logo uploaded and saved. It will remain after refresh.');
+    renderBrandSection();
   } catch (err) {
     showToast(err.message, 'error');
   }
