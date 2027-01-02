@@ -13,8 +13,6 @@ const scannerRoutes = require('./routes/scanner');
 const productRoutes = require('./routes/products');
 const inventoryRoutes = require('./routes/inventory');
 
-seedDatabase();
-
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -27,10 +25,45 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true }));
-const { ensureCloudRestored } = require('./db/schema');
+const {
+  ensureCloudRestored,
+  flushCloudBackup,
+  isDbDirty,
+  getDbDirtyVersion,
+  clearDbDirty,
+  setCloudBackupPaused,
+} = require('./db/schema');
+
+let initializationPromise;
 app.use(async (req, res, next) => {
-  await ensureCloudRestored();
-  next();
+  try {
+    if (!initializationPromise) {
+      initializationPromise = (async () => {
+        // Restore the shared database snapshot before running any seed or migration writes.
+        await ensureCloudRestored();
+
+        // Seeding can perform several writes. Pause per-write backups and publish one
+        // verified snapshot after initialization is complete.
+        setCloudBackupPaused(true);
+        try {
+          seedDatabase();
+        } finally {
+          setCloudBackupPaused(false);
+        }
+
+        if (isDbDirty()) {
+          const version = getDbDirtyVersion();
+          const backupOk = await flushCloudBackup();
+          if (backupOk) clearDbDirty(version);
+          else console.warn('[Startup] Initial database cloud backup could not be verified.');
+        }
+      })();
+    }
+    await initializationPromise;
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Serve custom Brand Logo as PNG bytes (192x192 or 512x512) so mobile PWA Install Shortcut always loads it

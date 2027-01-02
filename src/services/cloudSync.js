@@ -49,6 +49,39 @@ function decodeSnapshot(value) {
 }
 
 let lastSyncAt = 0;
+const LOCK_KEY = `${CLOUD_KEY}:backup_lock`;
+
+async function acquireBackupLock(url, token) {
+  const lockToken = require('crypto').randomUUID();
+  const res = await fetch(`${url}/set/${LOCK_KEY}?NX=true&EX=30`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'text/plain; charset=utf-8',
+    },
+    body: lockToken,
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  return data && data.result === 'OK' ? lockToken : null;
+}
+
+async function releaseBackupLock(url, token, lockToken) {
+  if (!lockToken) return;
+  const script = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
+  try {
+    await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['EVAL', script, '1', LOCK_KEY, lockToken]),
+      signal: AbortSignal.timeout(3000),
+    });
+  } catch (_) {}
+}
 
 async function restoreDbFromCloud(dbPath) {
   const { url, token } = getUpstashConfig();
@@ -80,7 +113,22 @@ async function restoreDbFromCloud(dbPath) {
 async function backupDbToCloudOnce(dbPath) {
   const { url, token } = getUpstashConfig();
   if (!url || !token || !fs.existsSync(dbPath)) return false;
+
+  let lockToken = null;
   try {
+    // A distributed lock prevents parallel Vercel instances from overwriting the
+    // snapshot while another instance is verifying its write.
+    for (let attempt = 0; attempt < 8 && !lockToken; attempt += 1) {
+      lockToken = await acquireBackupLock(url, token);
+      if (!lockToken && attempt < 7) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+    if (!lockToken) {
+      console.warn('[Cloud Sync] Backup deferred: another instance is updating the cloud snapshot.');
+      return false;
+    }
+
     const raw = fs.readFileSync(dbPath);
     if (!isValidSqliteBuffer(raw)) {
       console.warn('[Cloud Sync] Backup skipped: local file is not a valid SQLite database.');
@@ -89,8 +137,6 @@ async function backupDbToCloudOnce(dbPath) {
     const compressed = zlib.gzipSync(raw, { level: 6 });
     const payload = SNAPSHOT_PREFIX + compressed.toString('base64');
 
-    // Upstash REST SET expects the value as the raw request body. JSON.stringify
-    // adds quote characters to the Redis value and makes a later SQLite restore fail.
     const res = await fetch(`${url}/set/${CLOUD_KEY}`, {
       method: 'POST',
       headers: {
@@ -110,11 +156,9 @@ async function backupDbToCloudOnce(dbPath) {
       return false;
     }
 
-    // Read the value back and validate the decompressed SQLite header before
-    // telling the admin panel that the save is safely stored in the cloud.
     const verify = await fetch(`${url}/get/${CLOUD_KEY}`, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(5000),
     });
     if (!verify.ok) {
       console.warn('[Cloud Sync] Backup verification read failed with HTTP status:', verify.status);
@@ -131,8 +175,10 @@ async function backupDbToCloudOnce(dbPath) {
     return true;
   } catch (err) {
     console.warn('[Cloud Sync] Database backup failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
+    return false;
+  } finally {
+    await releaseBackupLock(url, token, lockToken);
   }
-  return false;
 }
 
 let backupQueue = Promise.resolve();
