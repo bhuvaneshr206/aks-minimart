@@ -267,11 +267,22 @@ document.getElementById('logout-btn').addEventListener('click', () => {
 });
 
 async function enterAdminShell() {
-  document.getElementById('setup-view').style.display = 'none';
-  document.getElementById('login-view').style.display = 'none';
-  document.getElementById('admin-shell').style.display = 'flex';
-  document.getElementById('admin-user-name').textContent = adminState.user.full_name;
-  document.getElementById('admin-role-badge').textContent = adminState.user.role.replace('_', ' ').toUpperCase();
+  const shell = document.getElementById('admin-shell');
+  const setupView = document.getElementById('setup-view');
+  const loginView = document.getElementById('login-view');
+  const content = document.getElementById('admin-content');
+  try {
+    if (!adminState.user || !adminState.user.role) {
+      throw new Error('Admin profile is incomplete. Please log out and sign in again.');
+    }
+    if (setupView) setupView.style.display = 'none';
+    if (loginView) loginView.style.display = 'none';
+    if (!shell || !content) throw new Error('Admin page layout is incomplete. Refresh the page.');
+    shell.style.display = 'flex';
+    const userName = document.getElementById('admin-user-name');
+    const roleBadge = document.getElementById('admin-role-badge');
+    if (userName) userName.textContent = adminState.user.full_name || adminState.user.username || 'Admin';
+    if (roleBadge) roleBadge.textContent = String(adminState.user.role).replace(/_/g, ' ').toUpperCase();
   const staffBtn = document.getElementById('nav-staff-btn');
   if (staffBtn) staffBtn.style.display = adminState.user.role === 'super_admin' ? 'flex' : 'none';
 
@@ -320,6 +331,20 @@ async function enterAdminShell() {
         navigateTo(adminState.section);
       }
     }, 15000);
+  }
+  } catch (err) {
+    console.error('Admin shell initialization failed:', err);
+    if (shell) shell.style.display = 'flex';
+    if (content) {
+      content.innerHTML = '<section class="panel" role="alert"><h3 class="panel-title">Admin dashboard could not start</h3><p class="admin-init-error"></p><button type="button" class="btn btn-primary btn-sm" id="admin-init-retry">Retry dashboard</button><button type="button" class="btn btn-secondary btn-sm" id="admin-init-logout">Sign out</button></section>';
+      const message = content.querySelector('.admin-init-error');
+      if (message) message.textContent = err && err.message ? err.message : 'Please refresh and sign in again.';
+      document.getElementById('admin-init-retry')?.addEventListener('click', () => {
+        adminState.section = 'dashboard';
+        navigateTo('dashboard');
+      });
+      document.getElementById('admin-init-logout')?.addEventListener('click', logout);
+    }
   }
 }
 
