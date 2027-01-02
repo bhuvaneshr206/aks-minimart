@@ -252,19 +252,17 @@ router.post('/change-password', (req, res) => {
   res.json({ ok: true, token, message: 'Password updated successfully.' });
 });
 
-// Delete account
+// Delete account permanently (allows fresh re-registration with Google or Gmail later)
 router.delete('/', (req, res) => {
-  db.prepare(`
-    UPDATE customers
-    SET is_active = 0,
-        deleted_at = CURRENT_TIMESTAMP,
-        token_version = token_version + 1,
-        google_sub = NULL,
-        password_hash = NULL
-    WHERE id = ?
-  `).run(req.customer.id);
+  const cid = req.customer.id;
+  db.prepare('UPDATE orders SET customer_id = NULL WHERE customer_id = ?').run(cid);
+  db.prepare('DELETE FROM customer_addresses WHERE customer_id = ?').run(cid);
+  db.prepare('DELETE FROM customer_saved_products WHERE customer_id = ?').run(cid);
+  db.prepare('DELETE FROM customer_notifications WHERE customer_id = ?').run(cid);
+  db.prepare('DELETE FROM support_tickets WHERE customer_id = ?').run(cid);
+  db.prepare('DELETE FROM customers WHERE id = ?').run(cid);
   res.clearCookie('aks_customer_token');
-  res.json({ ok: true, message: 'Your customer account has been deleted.' });
+  res.json({ ok: true, message: 'Your customer account has been permanently deleted.' });
 });
 
 module.exports = router;
