@@ -94,35 +94,78 @@ async function searchAddressMappls(query) {
     throw err;
   }
 
-  const url = `https://atlas.mappls.com/api/places/search/json?query=${encodeURIComponent(q)}&location=${STORE_DEFAULT_LAT},${STORE_DEFAULT_LNG}&region=IND&access_token=${encodeURIComponent(staticKey)}`;
-  const res = await fetch(url, {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(5500),
-  });
+  const results = [];
 
-  if (!res.ok) {
-    throw new Error(`Mappls place search failed (${res.status})`);
+  // 1. Try Mappls Autosuggest API
+  try {
+    const url = `https://atlas.mappls.com/api/places/search/json?query=${encodeURIComponent(q)}&location=${STORE_DEFAULT_LAT},${STORE_DEFAULT_LNG}&region=IND&access_token=${encodeURIComponent(staticKey)}`;
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const rawList = Array.isArray(data.suggestedLocations) ? data.suggestedLocations : [];
+      for (const item of rawList.slice(0, 6)) {
+        const lat = item.latitude !== undefined && item.latitude !== null ? Number(item.latitude) : null;
+        const lng = item.longitude !== undefined && item.longitude !== null ? Number(item.longitude) : null;
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          results.push({
+            source: 'mappls',
+            eLoc: item.eLoc || '',
+            display_name: [item.placeName, item.placeAddress].filter(Boolean).join(', '),
+            name: item.placeName || q,
+            street: '',
+            locality: item.placeAddress || '',
+            city: '',
+            state: '',
+            pincode: (String(item.placeAddress || '').match(/\b\d{6}\b/) || [''])[0],
+            lat,
+            lng,
+          });
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 2. Fallback to Mappls Geocoding API (returns lat/lng directly for Static Key)
+  if (results.length === 0) {
+    try {
+      const geoUrl = `https://apis.mappls.com/advancedmaps/v1/${encodeURIComponent(staticKey)}/geo_code?addr=${encodeURIComponent(q)}`;
+      const gRes = await fetch(geoUrl, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(5500),
+      });
+      if (gRes.ok) {
+        const gData = await gRes.json();
+        const rawGeo = Array.isArray(gData.copResults)
+          ? gData.copResults
+          : gData.copResults
+            ? [gData.copResults]
+            : [];
+        for (const item of rawGeo.slice(0, 6)) {
+          const lat = Number(item.latitude ?? item.lat);
+          const lng = Number(item.longitude ?? item.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const display = item.formattedAddress || [item.houseName, item.street, item.subLocality, item.locality, item.city, item.state, item.pincode].filter(Boolean).join(', ');
+          results.push({
+            source: 'mappls_geocode',
+            eLoc: item.eLoc || '',
+            display_name: display || q,
+            name: item.locality || item.subLocality || item.city || q,
+            street: item.street || '',
+            locality: item.subLocality || item.locality || '',
+            city: item.city || '',
+            state: item.state || '',
+            pincode: item.pincode || (String(display || '').match(/\b\d{6}\b/) || [''])[0],
+            lat,
+            lng,
+          });
+        }
+      }
+    } catch (_) {}
   }
-
-  const data = await res.json();
-  const rawList = Array.isArray(data.suggestedLocations) ? data.suggestedLocations : [];
-
-  const results = rawList
-    .slice(0, 6)
-    .map((item) => ({
-      source: 'mappls',
-      eLoc: item.eLoc || '',
-      display_name: [item.placeName, item.placeAddress].filter(Boolean).join(', '),
-      name: item.placeName || q,
-      street: '',
-      locality: item.placeAddress || '',
-      city: '',
-      state: '',
-      pincode: (String(item.placeAddress || '').match(/\b\d{6}\b/) || [''])[0],
-      lat: item.latitude !== undefined ? Number(item.latitude) : null,
-      lng: item.longitude !== undefined ? Number(item.longitude) : null,
-    }))
-    .filter((r) => Number.isFinite(r.lat) && Number.isFinite(r.lng));
 
   setCachedGeocode(cacheKey, results, GEOCODE_SEARCH_TTL_MS);
   return { results, cached: false };
