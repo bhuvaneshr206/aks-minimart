@@ -389,7 +389,7 @@ function navigateTo(section) {
   });
 
   const titles = {
-    dashboard: ['Executive Dashboard', 'Blinkit / Amazon-style store KPIs, payment analytics, top products & alerts'],
+    dashboard: ['Executive Dashboard', 'Store KPIs, payment analytics, top products & alerts'],
     scanner: ['Products & Inventory → Barcode Scanner', 'Camera, USB, Bluetooth, Manual & Bulk Barcode Management'],
     products: ['Products Catalog', 'Manage Draft, Active, Disabled, and Archived products'],
     inventory: ['Inventory & Low Stock Alerts', 'Stock levels, adjustments & movement audit trail'],
