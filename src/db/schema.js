@@ -708,12 +708,19 @@ function reopenDb(clearWal = false) {
   dbDirty = false;
 }
 
+async function flushCloudBackup() {
+  if (!isCloudSyncEnabled()) return false;
+  const { backupDbToCloudNow } = require('../services/cloudSync');
+  return backupDbToCloudNow(dbPath);
+}
+
 module.exports = {
   db,
   dbPath,
   initSchema,
   reopenDb,
   ensureCloudRestored,
+  flushCloudBackup,
   isDbDirty: () => dbDirty,
   clearDbDirty: () => { dbDirty = false; },
 };

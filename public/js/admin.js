@@ -456,11 +456,18 @@ document.addEventListener('keydown', (e) => {
 async function renderDashboard() {
   const el = document.getElementById('admin-content');
   if (!adminState.dashboardCache) {
+    try {
+      const cached = localStorage.getItem('aks_admin_dash_cache');
+      if (cached) adminState.dashboardCache = JSON.parse(cached);
+    } catch (_) {}
+  }
+  if (!adminState.dashboardCache) {
     el.innerHTML = '<p>Loading dashboard...</p>';
   }
   try {
     const data = await api('/api/admin/dashboard');
     adminState.dashboardCache = data;
+    try { localStorage.setItem('aks_admin_dash_cache', JSON.stringify(data)); } catch (_) {}
     const os = data.orderStats;
     const ps = data.productStats;
 

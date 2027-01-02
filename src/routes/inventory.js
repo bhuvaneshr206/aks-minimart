@@ -455,7 +455,7 @@ router.get('/brand-settings', requirePermission('dashboard:view'), (req, res) =>
   res.json({ brand });
 });
 
-router.put('/brand-settings', requirePermission('dashboard:view'), (req, res) => {
+router.put('/brand-settings', requirePermission('dashboard:view'), async (req, res) => {
   if (!['super_admin', 'store_manager'].includes(req.admin.role)) {
     return res.status(403).json({ error: 'Only Super Admin or Store Manager can update Brand Settings.' });
   }
@@ -484,6 +484,8 @@ router.put('/brand-settings', requirePermission('dashboard:view'), (req, res) =>
     String(delivery_eta_text || '').trim(),
     req.admin.id
   );
+  const { flushCloudBackup } = require('../db/schema');
+  await flushCloudBackup().catch(() => {});
 
   logAudit(req.admin, 'update_brand_settings', 'brand_settings', 1, null, { store_name, logo_url, support_phone }, req);
   broadcastEvent('catalog_refresh', { brand_updated: true });
