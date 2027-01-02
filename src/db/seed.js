@@ -95,8 +95,8 @@ function seedDatabase() {
   }
   }
 
-  // Seed Mini Mart, Dairy Products & Snacks & Drinks catalog (no fruits)
-  const seededCatalog = db.prepare("SELECT COUNT(*) as cnt FROM admin_audit_logs WHERE action = 'seed_minimart_catalog_v1'").get().cnt;
+  // Sample catalog seeding disabled so admin can upload fresh products
+  const seededCatalog = 1;
   if (seededCatalog === 0) {
     const getCatId = (name) => {
       const row = db.prepare('SELECT id FROM categories WHERE name = ?').get(name);
