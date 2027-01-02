@@ -140,33 +140,54 @@ function upsertGoogleCustomer(googleUser) {
   return customer;
 }
 
+function getGoogleRedirectUri(req) {
+  if (process.env.GOOGLE_REDIRECT_URI) {
+    return process.env.GOOGLE_REDIRECT_URI.trim();
+  }
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const host = req.headers['x-forwarded-host'] || req.get('host') || '';
+  if (process.env.VERCEL && host.endsWith('.vercel.app') && host !== 'aksminimart.vercel.app') {
+    return 'https://aksminimart.vercel.app/api/customer/auth/google/callback';
+  }
+  return `${proto}://${host}/api/customer/auth/google/callback`;
+}
+
 // Official Google OAuth 2.0 Redirect Flow
 router.get('/google/start', (req, res) => {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
     return res.redirect('/account?auth_error=' + encodeURIComponent('Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vercel Environment Variables.'));
   }
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const host = req.headers['x-forwarded-host'] || req.get('host');
-  const redirectUri = `${proto}://${host}/api/customer/auth/google/callback`;
+  const host = req.headers['x-forwarded-host'] || req.get('host') || '';
+  const callerOrigin = `${proto}://${host}`;
+  const redirectUri = getGoogleRedirectUri(req);
 
   const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
   const authUrl = client.generateAuthUrl({
     access_type: 'online',
     scope: ['openid', 'email', 'profile'],
     prompt: 'select_account',
+    state: Buffer.from(JSON.stringify({ origin: callerOrigin })).toString('base64url'),
   });
   res.redirect(authUrl);
 });
 
 router.get('/google/callback', async (req, res) => {
-  const { code, error } = req.query;
+  const { code, error, state } = req.query;
+  let returnBase = '';
+  if (state) {
+    try {
+      const parsed = JSON.parse(Buffer.from(String(state), 'base64url').toString('utf8'));
+      if (parsed && typeof parsed.origin === 'string' && /^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(parsed.origin)) {
+        returnBase = parsed.origin;
+      }
+    } catch (_) {}
+  }
   if (error || !code) {
-    return res.redirect('/account?auth_error=' + encodeURIComponent(error || 'Google sign-in was cancelled.'));
+    return res.redirect(`${returnBase}/account?auth_error=` + encodeURIComponent(error || 'Google sign-in was cancelled.'));
   }
   try {
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    const host = req.headers['x-forwarded-host'] || req.get('host');
-    const redirectUri = `${proto}://${host}/api/customer/auth/google/callback`;
+    const redirectUri = getGoogleRedirectUri(req);
 
     const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, redirectUri);
     const { tokens } = await client.getToken(String(code));
@@ -176,7 +197,7 @@ router.get('/google/callback', async (req, res) => {
     });
     const payload = ticket.getPayload();
     if (!payload || !payload.email_verified) {
-      return res.redirect('/account?auth_error=' + encodeURIComponent('Google email is not verified.'));
+      return res.redirect(`${returnBase}/account?auth_error=` + encodeURIComponent('Google email is not verified.'));
     }
 
     const customer = upsertGoogleCustomer({
@@ -186,9 +207,9 @@ router.get('/google/callback', async (req, res) => {
     });
     const token = signCustomerToken(customer);
     res.cookie('aks_customer_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 });
-    res.redirect('/account?google_token=' + encodeURIComponent(token));
+    res.redirect(`${returnBase}/account?google_token=` + encodeURIComponent(token));
   } catch (err) {
-    res.redirect('/account?auth_error=' + encodeURIComponent('Google login failed: ' + err.message));
+    res.redirect(`${returnBase}/account?auth_error=` + encodeURIComponent('Google login failed: ' + err.message));
   }
 });
 
