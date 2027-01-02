@@ -1033,6 +1033,10 @@ async function loadBrandSettings() {
         imgEl.src = b.logo_url;
         imgEl.style.display = 'block';
         markEl.style.display = 'none';
+        const iconLink = document.querySelector('link[rel="icon"]');
+        const appleLink = document.querySelector('link[rel="apple-touch-icon"]');
+        if (iconLink) iconLink.href = b.logo_url;
+        if (appleLink) appleLink.href = b.logo_url;
       }
     }
   } catch (_) {}

@@ -28,6 +28,35 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
+// Dynamic PWA manifest.json using Admin Brand & Logo Settings
+app.get('/manifest.json', (req, res) => {
+  const { db } = require('./db/schema');
+  const brand = db.prepare('SELECT store_name, tagline, logo_url FROM brand_settings WHERE id = 1').get() || {};
+  const storeName = brand.store_name || 'AKS MiniMart';
+  const icons = brand.logo_url
+    ? [
+        { src: brand.logo_url, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+        { src: brand.logo_url, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      ]
+    : [
+        { src: '/images/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+        { src: '/images/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
+      ];
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.json({
+    name: storeName,
+    short_name: storeName,
+    description: brand.tagline || 'Fresh groceries, chicken, dairy, fruits & everyday essentials delivered fast.',
+    start_url: '/',
+    scope: '/',
+    display: 'standalone',
+    orientation: 'portrait',
+    background_color: '#f8faf9',
+    theme_color: '#15803d',
+    icons,
+  });
+});
+
 // Static assets & bundled libraries (never cache HTML so deploys update immediately)
 app.use(express.static(path.join(__dirname, '../public'), {
   maxAge: '1d',
