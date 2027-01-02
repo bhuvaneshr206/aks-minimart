@@ -203,6 +203,7 @@
           </div>
         </div>
 
+        <div id="checkout-address-fields" style="display:flex; flex-direction:column; gap:10px;">
         <div>
           <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Door No. / Street / House Name (Optional)</label>
           <input type="text" id="cust-street" placeholder="e.g. 12/A, Gandhi Nagar Street" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
@@ -248,6 +249,7 @@
           </div>
         </div>
         <button type="button" class="btn btn-outline-green btn-sm" id="confirm-location-btn" onclick="confirmDeliveryLocation()" style="width:100%;">✅ Save Delivery Address to Profile</button>
+        </div>
 
         <!-- Payment Method Selector -->
         <div>
@@ -308,6 +310,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/js/store.js?v=19"></script>
+  <script src="/js/store.js?v=20"></script>
 </body>
 </html>

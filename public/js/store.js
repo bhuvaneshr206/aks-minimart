@@ -803,8 +803,10 @@ async function openCheckoutModal() {
 window.selectSavedAddressMode = (usePrevious) => {
   const prevBtn = document.getElementById('use-prev-addr-btn');
   const newBtn = document.getElementById('use-new-addr-btn');
+  const addrFieldsBox = document.getElementById('checkout-address-fields');
   if (prevBtn) prevBtn.className = usePrevious ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
   if (newBtn) newBtn.className = !usePrevious ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+  if (addrFieldsBox) addrFieldsBox.style.display = usePrevious ? 'none' : 'flex';
 
   const fields = ['cust-street', 'cust-village', 'cust-city', 'cust-post', 'cust-taluk', 'cust-district', 'cust-pincode', 'cust-landmark', 'cust-instructions'];
   if (usePrevious) {
