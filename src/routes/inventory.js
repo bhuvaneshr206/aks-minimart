@@ -289,21 +289,34 @@ router.get('/audit-logs', requirePermission('dashboard:view'), (req, res) => {
 });
 
 // Categories management
+const DEFAULT_CATEGORIES = [
+  ['Chicken Centre', 'chicken-centre', 'Fresh farm chicken & cuts', '/images/cat-chicken.png', 1],
+  ['Mini Mart', 'mini-mart', 'Everyday groceries & essentials', '/images/cat-minimart.png', 2],
+  ['Fresh Juice', 'fresh-juice', 'Cold-pressed & fresh fruit juices', '/images/cat-juice.png', 3],
+  ['Fruits & Vegetables', 'fruits-vegetables', 'Farm fresh produce daily', '/images/cat-fruits-veg.png', 4],
+  ['Dairy Products', 'dairy-products', 'Fresh milk, curd & butter', '/images/cat-dairy.png', 5],
+  ['Snacks & Drinks', 'snacks-drinks', 'Biscuits, chips & beverages', '/images/cat-snacks.png', 6],
+];
+
 router.get('/categories', requirePermission('products:view'), (req, res) => {
   let categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
   if (categories.length === 0) {
-    const defaults = [
-      ['Mini Mart', 'mini-mart', 'Everyday groceries & essentials', '/images/cat-minimart.png', 2],
-      ['Chicken Centre', 'chicken-centre', 'Fresh chicken, biryani & sides', '/images/cat-chicken.png', 3],
-      ['Dairy Products', 'dairy-products', 'Fresh milk, curd & butter', '/images/cat-dairy.png', 5],
-      ['Snacks & Drinks', 'snacks-drinks', 'Biscuits, chips & beverages', '/images/cat-snacks.png', 6],
-    ];
     const ins = db.prepare('INSERT OR IGNORE INTO categories (name, slug, description, image_url, sort_order) VALUES (?, ?, ?, ?, ?)');
-    defaults.forEach((d) => ins.run(...d));
+    DEFAULT_CATEGORIES.forEach((d) => ins.run(...d));
     categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
   }
   const subcategories = db.prepare('SELECT * FROM subcategories ORDER BY name ASC').all();
   res.json({ categories, subcategories });
+});
+
+router.post('/categories/restore-defaults', requirePermission('products:create'), async (req, res) => {
+  const ins = db.prepare('INSERT OR IGNORE INTO categories (name, slug, description, image_url, sort_order) VALUES (?, ?, ?, ?, ?)');
+  DEFAULT_CATEGORIES.forEach((d) => ins.run(...d));
+  const { flushCloudBackup } = require('../db/schema');
+  await flushCloudBackup().catch(() => {});
+  broadcastEvent('catalog_refresh', { categories_restored: true });
+  const categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
+  res.json({ ok: true, categories });
 });
 
 router.post('/categories', requirePermission('products:create'), async (req, res) => {

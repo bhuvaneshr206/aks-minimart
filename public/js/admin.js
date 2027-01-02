@@ -1705,7 +1705,10 @@ async function renderProductsSection() {
               <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img')">Upload</button>
             </div>
           </div>
-          <button type="submit" class="btn btn-primary btn-sm" ${can('products:create') ? '' : 'disabled'}>+ Add Category</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary btn-sm" ${can('products:create') ? '' : 'disabled'}>+ Add Category</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="restoreDefaultCategories()">🔄 Restore Default Categories</button>
+          </div>
         </form>
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;">
           ${adminState.categories.map((c) => `
@@ -1878,6 +1881,16 @@ window.deleteProduct = async (id, name) => {
   try {
     await api(`/api/admin/products/${id}`, { method: 'DELETE' });
     showToast(`"${name}" deleted permanently.`);
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+window.restoreDefaultCategories = async () => {
+  try {
+    await api('/api/admin/categories/restore-defaults', { method: 'POST' });
+    showToast('All 6 default categories restored!');
     renderProductsSection();
   } catch (err) {
     showToast(err.message, 'error');
