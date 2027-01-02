@@ -7,6 +7,22 @@ const custState = {
   googleClientId: null,
 };
 
+(async function loadAccountBrand() {
+  try {
+    const res = await fetch('/api/public/brand-settings');
+    if (!res.ok) return;
+    const data = await res.json();
+    const b = data.brand_settings;
+    if (b && b.logo_url) {
+      document.querySelectorAll('.brand-mark').forEach((el) => {
+        el.innerHTML = `<img src="${b.logo_url}" alt="${b.store_name || 'AKS MiniMart'}" style="width:100%; height:100%; object-fit:contain; border-radius:8px; background:#fff;" />`;
+        el.style.background = 'transparent';
+        el.style.padding = '0';
+      });
+    }
+  } catch (_) {}
+})();
+
 function fmtINR(val) {
   const num = Number(val || 0);
   return '₹' + num.toLocaleString('en-IN', { minimumFractionDigits: num % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
