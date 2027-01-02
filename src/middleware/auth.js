@@ -1,8 +1,21 @@
 const jwt = require('jsonwebtoken');
 const { db } = require('../db/schema');
 
-const ADMIN_JWT_SECRET = process.env.AKS_ADMIN_JWT_SECRET || 'aks-minimart-admin-secret-change-in-prod';
-const CUSTOMER_JWT_SECRET = process.env.AKS_CUSTOMER_JWT_SECRET || 'aks-minimart-customer-secret-change-in-prod';
+function getJwtSecret(name, developmentFallback) {
+  const configured = String(process.env[name] || '').trim();
+  if (configured) return configured;
+
+  // Production must never silently fall back to a publicly known signing key.
+  const isProductionDeployment = process.env.VERCEL_ENV === 'production'
+    || (!process.env.VERCEL && process.env.NODE_ENV === 'production');
+  if (isProductionDeployment) {
+    throw new Error(`${name} must be configured in the production environment.`);
+  }
+  return developmentFallback;
+}
+
+const ADMIN_JWT_SECRET = getJwtSecret('AKS_ADMIN_JWT_SECRET', 'aks-minimart-admin-secret-change-in-dev-only');
+const CUSTOMER_JWT_SECRET = getJwtSecret('AKS_CUSTOMER_JWT_SECRET', 'aks-minimart-customer-secret-change-in-dev-only');
 
 const ROLE_PERMISSIONS = {
   super_admin: ['all'],
