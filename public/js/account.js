@@ -338,7 +338,8 @@ window.switchAccTab = (tab) => {
         method: 'PATCH',
         body: JSON.stringify({ full_name: document.getElementById('p-name').value, mobile: document.getElementById('p-mobile').value }),
       });
-      showToast('Profile updated!');
+      showToast('Profile saved! Now add or verify your delivery address.');
+      custState.activeTab = 'addresses';
       loadDashboard();
     });
   } else if (tab === 'addresses') {
@@ -395,7 +396,27 @@ window.switchAccTab = (tab) => {
           is_default: d.addresses.length === 0,
         }),
       });
-      showToast('Address saved!');
+      try {
+        const emailKey = (d.profile.email || '').toLowerCase();
+        if (emailKey) {
+          const allSaved = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+          allSaved[emailKey] = {
+            customer_email: emailKey,
+            customer_name: document.getElementById('a-rec').value.trim(),
+            customer_phone: document.getElementById('a-phone').value.trim(),
+            street,
+            village,
+            city,
+            post,
+            taluk,
+            district,
+            pincode,
+            delivery_address: addressLine,
+          };
+          localStorage.setItem('aks_saved_checkout', JSON.stringify(allSaved));
+        }
+      } catch (_) {}
+      showToast('Address saved! It will auto-fill on your future orders.');
       loadDashboard();
     });
   } else if (tab === 'orders') {

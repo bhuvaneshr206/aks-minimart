@@ -738,7 +738,7 @@ async function openCheckoutModal() {
   loginGate.style.display = 'none';
   form.style.display = 'flex';
   state.customerEmail = (loggedInCustomer.email || '').toLowerCase();
-  const savedCheckout = (() => {
+  let savedCheckout = (() => {
     try {
       const raw = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
       if (raw && raw[state.customerEmail]) return raw[state.customerEmail];
@@ -746,6 +746,39 @@ async function openCheckoutModal() {
       return null;
     } catch (_) { return null; }
   })();
+
+  if (!savedCheckout || !savedCheckout.village) {
+    try {
+      const dashRes = await fetch('/api/customer/account/dashboard', { credentials: 'include' });
+      if (dashRes.ok) {
+        const dash = await dashRes.json();
+        const defAddr = (dash.addresses || []).find((a) => a.is_default) || (dash.addresses || [])[0];
+        if (defAddr && defAddr.address_line) {
+          const line = defAddr.address_line;
+          const pick = (lbl) => {
+            const m = line.match(new RegExp(`${lbl}:\\s*([^,]+)`, 'i'));
+            return m ? m[1].trim() : '';
+          };
+          savedCheckout = {
+            customer_email: state.customerEmail,
+            customer_name: defAddr.recipient_name || (dash.profile && dash.profile.full_name) || loggedInCustomer.full_name || '',
+            customer_phone: defAddr.phone || (dash.profile && dash.profile.mobile) || loggedInCustomer.mobile || '',
+            street: '',
+            village: pick('Village'),
+            post: pick('Post'),
+            taluk: pick('Taluk'),
+            city: pick('City'),
+            district: pick('District'),
+            pincode: defAddr.pincode || pick('PIN'),
+            delivery_address: line,
+          };
+          const allSaved = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+          allSaved[state.customerEmail] = savedCheckout;
+          localStorage.setItem('aks_saved_checkout', JSON.stringify(allSaved));
+        }
+      }
+    } catch (_) {}
+  }
 
   // Always reset name/phone/address for the current logged-in customer so another account's data never leaks
   document.getElementById('cust-name').value = (savedCheckout && savedCheckout.customer_name) || loggedInCustomer.full_name || '';
