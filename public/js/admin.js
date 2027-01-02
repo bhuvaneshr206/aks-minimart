@@ -2587,6 +2587,7 @@ async function renderBrandSection() {
   const data = await api('/api/admin/brand-settings');
   const b = data.brand || {};
 
+  const isDataLogo = b.logo_url && b.logo_url.startsWith('data:');
   el.innerHTML = `
     <div class="panel" style="max-width:720px;">
       <h3 class="panel-title" style="margin-bottom:8px;">Brand, Logo &amp; Customer Care Settings</h3>
@@ -2600,12 +2601,15 @@ async function renderBrandSection() {
         </div>
         <div class="form-field">
           <label>Store Logo Image</label>
+          <input type="hidden" id="bs-logo-url" value="${b.logo_url || ''}" />
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="bs-logo-url" value="${b.logo_url || ''}" placeholder="Upload logo or paste image URL" style="flex:1;" />
+            <input type="text" id="bs-logo-ext-url" value="${isDataLogo ? '' : (b.logo_url || '')}" placeholder="Optional image URL (or upload file below)" style="flex:1;" oninput="document.getElementById('bs-logo-url').value=this.value" />
             <input type="file" id="bs-logo-file" accept="image/*" onchange="uploadBrandLogo()" style="font-size:0.8rem;" />
             <button type="button" class="btn btn-secondary btn-sm" onclick="uploadBrandLogo()">Upload Logo</button>
+            ${b.logo_url ? `<button type="button" class="btn btn-danger btn-sm" onclick="removeBrandLogo()">Remove</button>` : ''}
           </div>
-          <img id="bs-logo-preview" src="${b.logo_url || ''}" style="display:${b.logo_url ? 'block' : 'none'}; width:64px; height:64px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px; padding:4px;" />
+          <div id="bs-logo-status" style="font-size:0.78rem; color:var(--green-700); margin-top:4px; display:${isDataLogo ? 'block' : 'none'};">✅ Custom logo uploaded</div>
+          <img id="bs-logo-preview" src="${b.logo_url || ''}" style="display:${b.logo_url ? 'block' : 'none'}; width:64px; height:64px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px; padding:4px; background:#fff;" />
         </div>
 
         <h4 style="font-size:0.92rem; font-weight:700; color:var(--green-800); margin-top:6px;">Customer Care Details (Shown on Website)</h4>
@@ -2624,6 +2628,10 @@ async function renderBrandSection() {
   document.getElementById('brand-settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      const logoFile = document.getElementById('bs-logo-file');
+      if (logoFile && logoFile.files?.[0]) {
+        await uploadBrandLogo();
+      }
       const res = await api('/api/admin/brand-settings', {
         method: 'PUT',
         body: JSON.stringify({
@@ -2645,6 +2653,17 @@ async function renderBrandSection() {
   });
 }
 
+window.removeBrandLogo = () => {
+  document.getElementById('bs-logo-url').value = '';
+  const ext = document.getElementById('bs-logo-ext-url');
+  if (ext) ext.value = '';
+  const prev = document.getElementById('bs-logo-preview');
+  if (prev) { prev.src = ''; prev.style.display = 'none'; }
+  const st = document.getElementById('bs-logo-status');
+  if (st) st.style.display = 'none';
+  showToast('Logo removed. Click Save Brand & Customer Care Settings to apply.');
+};
+
 window.uploadBrandLogo = async () => {
   const fileInput = document.getElementById('bs-logo-file');
   const original = fileInput?.files?.[0];
@@ -2654,9 +2673,7 @@ window.uploadBrandLogo = async () => {
   }
 
   try {
-    // Store the compressed image itself in brand_settings. Do not use the
-    // product-upload URL: Vercel filesystem uploads are not durable.
-    const compressed = await compressImageFile(original, 512);
+    const compressed = await compressImageFile(original, 256);
     const logoDataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ''));
@@ -2669,7 +2686,11 @@ window.uploadBrandLogo = async () => {
     if (logoDataUrl.length > 6 * 1024 * 1024) {
       throw new Error('Logo is too large. Choose a smaller image (under 4 MB before compression).');
     }
-
+    document.getElementById('bs-logo-url').value = logoDataUrl;
+    const ext = document.getElementById('bs-logo-ext-url');
+    if (ext) ext.value = '';
+    const st = document.getElementById('bs-logo-status');
+    if (st) st.style.display = 'block';
     const prev = document.getElementById('bs-logo-preview');
     if (prev) {
       prev.src = logoDataUrl;
