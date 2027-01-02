@@ -47,11 +47,11 @@ function findInternalProductByBarcode(barcode) {
   return { ...row, images, barcodes };
 }
 
-async function queryOpenFoodFacts(barcode) {
+async function queryOpenFactsEndpoint(barcode, baseUrl, sourceName) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`;
+    const url = `${baseUrl}/api/v2/product/${encodeURIComponent(barcode)}.json`;
     const resp = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -59,8 +59,11 @@ async function queryOpenFoodFacts(barcode) {
         Accept: 'application/json',
       },
     });
+    if (resp.status === 404) {
+      return { ok: true, found: false };
+    }
     if (!resp.ok) {
-      return { ok: false, error: `External API returned HTTP ${resp.status}` };
+      return { ok: false, error: `${sourceName} returned HTTP ${resp.status}` };
     }
     const data = await resp.json();
     if (data.status !== 1 || !data.product) {
@@ -87,13 +90,13 @@ async function queryOpenFoodFacts(barcode) {
 
     const fieldSources = {};
     for (const [key, val] of Object.entries(retrieved)) {
-      fieldSources[key] = val !== null && val !== '' ? 'open_food_facts' : 'manual_required';
+      fieldSources[key] = val !== null && val !== '' ? sourceName : 'manual_required';
     }
 
     return {
       ok: true,
       found: true,
-      source: 'open_food_facts',
+      source: sourceName,
       retrieved,
       field_sources: fieldSources,
       raw_payload: {
@@ -155,8 +158,18 @@ async function lookupBarcode({ rawBarcode, hintedFormat, scanMode = 'manual', ad
     };
   }
 
-  // 2. Query external product database (Open Food Facts)
-  const ext = await queryOpenFoodFacts(barcode);
+  // 2. Query external product databases in order: Open Food Facts -> Open Products Facts
+  let ext = await queryOpenFactsEndpoint(barcode, 'https://world.openfoodfacts.org', 'open_food_facts');
+  if (!ext.ok || !ext.found) {
+    const opf = await queryOpenFactsEndpoint(barcode, 'https://world.openproductsfacts.org', 'open_products_facts');
+    if (opf.ok && opf.found) {
+      ext = opf;
+    } else if (!ext.ok && !opf.ok) {
+      ext = { ok: false, error: `${ext.error}; ${opf.error}` };
+    } else if (ext.ok && !opf.ok) {
+      ext = { ok: true, found: false };
+    }
+  }
 
   if (!ext.ok) {
     db.prepare(`
@@ -186,8 +199,8 @@ async function lookupBarcode({ rawBarcode, hintedFormat, scanMode = 'manual', ad
   if (ext.found) {
     db.prepare(`
       INSERT INTO product_lookup_history (barcode, source, found, raw_payload, looked_up_by)
-      VALUES (?, 'open_food_facts', 1, ?, ?)
-    `).run(barcode, JSON.stringify(ext.raw_payload), adminId);
+      VALUES (?, ?, 1, ?, ?)
+    `).run(barcode, ext.source, JSON.stringify(ext.raw_payload), adminId);
 
     db.prepare(`
       INSERT INTO barcode_scan_history (barcode, barcode_format, scan_mode, scan_result, scanned_by, device_info)
@@ -200,7 +213,7 @@ async function lookupBarcode({ rawBarcode, hintedFormat, scanMode = 'manual', ad
       format,
       duplicate: false,
       found: true,
-      source: 'open_food_facts',
+      source: ext.source,
       retrieved: ext.retrieved,
       field_sources: ext.field_sources,
     };

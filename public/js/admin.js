@@ -755,7 +755,7 @@ window.triggerManualLookup = () => {
 
 window.handleSingleLookup = async (barcode, format = null, scanMode = 'manual') => {
   const pane = document.getElementById('scanner-result-pane');
-  pane.innerHTML = `<div class="panel"><p>Looking up barcode <strong>${barcode}</strong> in AKS MiniMart &amp; Open Food Facts...</p></div>`;
+  pane.innerHTML = `<div class="panel"><p>⏳ Looking up barcode <strong>${barcode}</strong> in AKS MiniMart, Open Food Facts &amp; Open Products Facts...</p></div>`;
 
   try {
     const res = await api('/api/admin/scanner/lookup', {
@@ -810,7 +810,12 @@ window.handleSingleLookup = async (barcode, format = null, scanMode = 'manual') 
       },
     });
   } catch (err) {
-    pane.innerHTML = `<div class="panel"><p style="color:var(--red-600);">${err.message}</p></div>`;
+    pane.innerHTML = `
+      <div class="panel" style="border-color:var(--red-600);">
+        <p style="color:var(--red-600); margin-bottom:10px;">⚠️ ${err.message}</p>
+        <button type="button" class="btn btn-outline-green btn-sm" onclick="handleSingleLookup('${String(barcode).replace(/'/g, '')}', ${format ? `'${format}'` : 'null'}, '${scanMode}')">🔄 Retry Lookup</button>
+      </div>
+    `;
   }
 };
 
