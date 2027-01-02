@@ -20,6 +20,7 @@ async function restoreDbFromCloud(dbPath) {
   try {
     const res = await fetch(`${url}/get/${CLOUD_KEY}`, {
       headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return false;
     const data = await res.json();

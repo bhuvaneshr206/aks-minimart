@@ -455,9 +455,12 @@ document.addEventListener('keydown', (e) => {
 // ---------------- 1. DASHBOARD ----------------
 async function renderDashboard() {
   const el = document.getElementById('admin-content');
-  el.innerHTML = '<p>Loading dashboard...</p>';
+  if (!adminState.dashboardCache) {
+    el.innerHTML = '<p>Loading dashboard...</p>';
+  }
   try {
     const data = await api('/api/admin/dashboard');
+    adminState.dashboardCache = data;
     const os = data.orderStats;
     const ps = data.productStats;
 
