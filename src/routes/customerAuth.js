@@ -378,23 +378,40 @@ router.post('/register/verify-otp', (req, res) => {
     return res.json({ token, customer: sanitizeCustomer(updated), linked: true });
   }
 
-  // Prevent race condition duplicate (and clean up any legacy soft-deleted row)
-  const dup = db.prepare('SELECT id FROM customers WHERE normalized_email = ? AND deleted_at IS NULL').get(norm);
-  if (dup) {
-    return res.status(409).json({ error: 'Account already exists for this Gmail address.' });
+  // Keep duplicate detection, legacy-row cleanup, account creation and welcome notification
+  // in one SQLite transaction. Concurrent OTP submissions can otherwise pass the
+  // pre-check together and leak a UNIQUE constraint error as HTTP 500.
+  let customer;
+  try {
+    const created = db.transaction(() => {
+      const dup = db.prepare('SELECT id FROM customers WHERE normalized_email = ? AND deleted_at IS NULL').get(norm);
+      if (dup) return { duplicate: true };
+
+      db.prepare('DELETE FROM customers WHERE normalized_email = ? AND deleted_at IS NOT NULL').run(norm);
+      const r = db.prepare(`
+        INSERT INTO customers (full_name, email, normalized_email, mobile, password_hash, auth_providers, email_verified, accepted_terms_at)
+        VALUES (?, ?, ?, ?, ?, '["password"]', 1, CURRENT_TIMESTAMP)
+      `).run(payload.full_name, payload.email, norm, payload.mobile, payload.password_hash);
+
+      const newCustomer = db.prepare('SELECT * FROM customers WHERE id = ?').get(r.lastInsertRowid);
+      db.prepare(`
+        INSERT INTO customer_notifications (customer_id, title, message, type)
+        VALUES (?, 'Welcome to AKS MiniMart!', 'Your Gmail is verified. Use code FRESH50 for ₹50 off orders above ₹499.', 'success')
+      `).run(newCustomer.id);
+      return { duplicate: false, customer: newCustomer };
+    })();
+
+    if (created.duplicate) {
+      return res.status(409).json({ error: 'Account already exists for this Gmail address.' });
+    }
+    customer = created.customer;
+  } catch (err) {
+    if (String(err && err.message).includes('UNIQUE constraint failed: customers.normalized_email')) {
+      return res.status(409).json({ error: 'Account already exists for this Gmail address.' });
+    }
+    console.error('[Customer Auth] Registration failed:', err);
+    return res.status(500).json({ error: 'Could not complete registration. Please try again.' });
   }
-  db.prepare('DELETE FROM customers WHERE normalized_email = ? AND deleted_at IS NOT NULL').run(norm);
-
-  const r = db.prepare(`
-    INSERT INTO customers (full_name, email, normalized_email, mobile, password_hash, auth_providers, email_verified, accepted_terms_at)
-    VALUES (?, ?, ?, ?, ?, '["password"]', 1, CURRENT_TIMESTAMP)
-  `).run(payload.full_name, payload.email, norm, payload.mobile, payload.password_hash);
-
-  const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(r.lastInsertRowid);
-  db.prepare(`
-    INSERT INTO customer_notifications (customer_id, title, message, type)
-    VALUES (?, 'Welcome to AKS MiniMart!', 'Your Gmail is verified. Use code FRESH50 for ₹50 off orders above ₹499.', 'success')
-  `).run(customer.id);
 
   const token = signCustomerToken(customer);
   res.cookie('aks_customer_token', token, { httpOnly: true, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000 });
