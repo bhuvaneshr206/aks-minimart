@@ -110,7 +110,8 @@ function upsertGoogleCustomer(googleUser) {
   let customer = db.prepare('SELECT * FROM customers WHERE google_sub = ? OR normalized_email = ?').get(googleUser.sub, norm);
 
   if (customer && customer.deleted_at) {
-    throw new Error('This customer account was deleted.');
+    db.prepare('DELETE FROM customers WHERE id = ?').run(customer.id);
+    customer = null;
   }
 
   if (customer) {
@@ -377,11 +378,12 @@ router.post('/register/verify-otp', (req, res) => {
     return res.json({ token, customer: sanitizeCustomer(updated), linked: true });
   }
 
-  // Prevent race condition duplicate
+  // Prevent race condition duplicate (and clean up any legacy soft-deleted row)
   const dup = db.prepare('SELECT id FROM customers WHERE normalized_email = ? AND deleted_at IS NULL').get(norm);
   if (dup) {
     return res.status(409).json({ error: 'Account already exists for this Gmail address.' });
   }
+  db.prepare('DELETE FROM customers WHERE normalized_email = ? AND deleted_at IS NOT NULL').run(norm);
 
   const r = db.prepare(`
     INSERT INTO customers (full_name, email, normalized_email, mobile, password_hash, auth_providers, email_verified, accepted_terms_at)
