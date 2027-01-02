@@ -1,6 +1,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 const fs = require('fs');
+const { restoreDbFromCloud, scheduleCloudBackup, isCloudSyncEnabled } = require('../services/cloudSync');
 
 const dataDir = process.env.VERCEL
   ? '/tmp/aks-minimart-data'
@@ -12,6 +13,8 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, 'aks_minimart.db');
 let rawDb = new DatabaseSync(dbPath);
 let dbDirty = false;
+let cloudRestored = false;
+let cloudRestorePromise = null;
 
 function applyPragmas(conn) {
   conn.exec('PRAGMA foreign_keys = ON;');
@@ -20,6 +23,26 @@ function applyPragmas(conn) {
   } catch (_) {}
 }
 applyPragmas(rawDb);
+
+async function ensureCloudRestored() {
+  if (cloudRestored || !isCloudSyncEnabled()) return;
+  if (!cloudRestorePromise) {
+    cloudRestorePromise = (async () => {
+      try {
+        const tmpPath = `${dbPath}.cloudtmp`;
+        const ok = await restoreDbFromCloud(tmpPath);
+        if (ok && fs.existsSync(tmpPath)) {
+          try { rawDb.close(); } catch (_) {}
+          fs.renameSync(tmpPath, dbPath);
+          rawDb = new DatabaseSync(dbPath);
+          applyPragmas(rawDb);
+        }
+      } catch (_) {}
+      cloudRestored = true;
+    })();
+  }
+  await cloudRestorePromise;
+}
 
 function normalizeParams(args) {
   return args.map((v) => (v === undefined ? null : v));
@@ -46,6 +69,7 @@ const db = {
         const res = stmt.run(...normalizeParams(args));
         if (isWrite && res.changes > 0) {
           dbDirty = true;
+          scheduleCloudBackup(dbPath);
         }
         return {
           lastInsertRowid: Number(res.lastInsertRowid),
@@ -689,6 +713,7 @@ module.exports = {
   dbPath,
   initSchema,
   reopenDb,
+  ensureCloudRestored,
   isDbDirty: () => dbDirty,
   clearDbDirty: () => { dbDirty = false; },
 };

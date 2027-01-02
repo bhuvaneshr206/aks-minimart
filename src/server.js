@@ -27,6 +27,11 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true }));
+const { ensureCloudRestored } = require('./db/schema');
+app.use(async (req, res, next) => {
+  await ensureCloudRestored();
+  next();
+});
 
 // Serve custom Brand Logo as PNG bytes (192x192 or 512x512) so mobile PWA Install Shortcut always loads it
 app.get('/api/public/brand-logo', async (req, res) => {
