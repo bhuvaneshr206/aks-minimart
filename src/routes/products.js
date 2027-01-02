@@ -42,17 +42,34 @@ router.post('/upload-image', requirePermission('products:create'), upload.single
       return res.status(400).json({ error: 'No image file uploaded.' });
     }
     if (sharp) {
-      const filename = `prod-${Date.now()}-${Math.round(Math.random() * 1e6)}.webp`;
-      const outPath = path.join(uploadDir, filename);
-      const info = await sharp(req.file.buffer)
+      const buf = await sharp(req.file.buffer)
         .resize(900, 900, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 82 })
-        .toFile(outPath);
+        .webp({ quality: 80 })
+        .toBuffer();
 
+      if (process.env.VERCEL) {
+        return res.json({
+          image_url: `data:image/webp;base64,${buf.toString('base64')}`,
+          file_size_bytes: buf.length,
+          mime_type: 'image/webp',
+        });
+      }
+
+      const filename = `prod-${Date.now()}-${Math.round(Math.random() * 1e6)}.webp`;
+      fs.writeFileSync(path.join(uploadDir, filename), buf);
       return res.json({
         image_url: `/uploads/products/${filename}`,
-        file_size_bytes: info.size,
+        file_size_bytes: buf.length,
         mime_type: 'image/webp',
+      });
+    }
+
+    if (process.env.VERCEL) {
+      const mime = req.file.mimetype || 'image/png';
+      return res.json({
+        image_url: `data:${mime};base64,${req.file.buffer.toString('base64')}`,
+        file_size_bytes: req.file.size,
+        mime_type: mime,
       });
     }
 
