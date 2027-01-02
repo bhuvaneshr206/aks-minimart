@@ -1,20 +1,29 @@
-const { restoreDbFromCloud, backupDbToCloudNow, isCloudSyncEnabled } = require('../src/services/cloudSync');
-const { dbPath, reopenDb, isDbDirty, clearDbDirty } = require('../src/db/schema');
+const { backupDbToCloudNow, isCloudSyncEnabled } = require('../src/services/cloudSync');
+const { ensureCloudRestored, dbPath, isDbDirty, clearDbDirty } = require('../src/db/schema');
 const { seedDatabase } = require('../src/db/seed');
 const app = require('../src/server');
 
-let cloudRestored = false;
+let initialized = false;
+let initializationPromise = null;
+
+async function initializeDatabaseOnce() {
+  if (initialized) return;
+  if (!initializationPromise) {
+    initializationPromise = (async () => {
+      // Use the same cached restore promise as the Express middleware. This avoids
+      // restoring the same Upstash snapshot twice during a Vercel cold start.
+      await ensureCloudRestored();
+      // server.js seeds before the cloud snapshot is loaded; run migrations/seeds
+      // once more after restore so a restored database has the current schema.
+      seedDatabase();
+      initialized = true;
+    })();
+  }
+  await initializationPromise;
+}
 
 module.exports = async (req, res) => {
-  if (!cloudRestored && isCloudSyncEnabled()) {
-    cloudRestored = true;
-    const restored = await restoreDbFromCloud(dbPath).catch(() => false);
-    if (restored) {
-      reopenDb(true);
-      seedDatabase();
-      clearDbDirty();
-    }
-  }
+  await initializeDatabaseOnce();
 
   if (isCloudSyncEnabled()) {
     let flushed = false;
