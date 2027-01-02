@@ -588,26 +588,35 @@ router.post('/orders', authenticateCustomer, (req, res) => {
   if (paySettings && paySettings.accepting_orders === 0) {
     return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
   }
-  if (paySettings && !paySettings.enable_cod) {
-    return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
+
+  let finalPaymentMethod = 'Cash on Delivery';
+  let initialPaymentStatus = 'cod_pending';
+
+  if (payment_method === 'Direct UPI QR') {
+    const upiEnabled = paySettings && (paySettings.enable_gpay_qr || paySettings.enable_phonepe_qr || paySettings.enable_other_upi);
+    if (!upiEnabled) {
+      return res.status(400).json({ error: 'Direct UPI QR payment is currently disabled by Admin.' });
+    }
+    finalPaymentMethod = 'Direct UPI QR';
+    initialPaymentStatus = 'pending_verification';
+  } else if (payment_method === 'Cash on Delivery') {
+    if (paySettings && !paySettings.enable_cod) {
+      return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
+    }
+  } else {
+    return res.status(400).json({
+      error: 'UPI Gateway payments must be verified automatically through the UPI Payment Gateway before order confirmation.',
+    });
   }
 
   const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
   const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
-  const zoneEval = (parsedLat !== null && parsedLng !== null && isValidCoordinate(parsedLat, parsedLng))
-    ? evaluateDeliveryLocation(parsedLat, parsedLng)
-    : { serviceable: true, zone: null, delivery_fee: paySettings ? Number(paySettings.delivery_fee || 30) : 30, min_free_delivery: paySettings ? Number(paySettings.free_delivery_above || 499) : 499 };
-  if (!zoneEval.serviceable) {
-    return res.status(400).json({ error: zoneEval.message });
-  }
-  if (payment_method !== 'Cash on Delivery') {
-    return res.status(400).json({
-      error: 'UPI payments must be verified automatically through the UPI Payment Gateway before order confirmation.',
-    });
-  }
-  const finalPaymentMethod = 'Cash on Delivery';
-
-  const initialPaymentStatus = 'cod_pending';
+  const zoneEval = {
+    serviceable: true,
+    zone: null,
+    delivery_fee: paySettings ? Number(paySettings.delivery_fee || 30) : 30,
+    min_free_delivery: paySettings ? Number(paySettings.free_delivery_above || 499) : 499,
+  };
 
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({ error: 'Cart is empty.' });
