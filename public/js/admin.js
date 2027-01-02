@@ -369,7 +369,17 @@ document.querySelectorAll('.sidebar-link[data-section]').forEach((btn) => {
   });
 });
 
+window.toggleAdminMenu = (force) => {
+  const sidebar = document.getElementById('admin-sidebar');
+  const backdrop = document.getElementById('admin-sidebar-backdrop');
+  if (!sidebar) return;
+  const next = typeof force === 'boolean' ? force : !sidebar.classList.contains('open');
+  sidebar.classList.toggle('open', next);
+  if (backdrop) backdrop.classList.toggle('open', next);
+};
+
 function navigateTo(section) {
+  window.toggleAdminMenu(false);
   if (adminState.section === 'scanner' && section !== 'scanner') {
     stopCameraScanner();
   }

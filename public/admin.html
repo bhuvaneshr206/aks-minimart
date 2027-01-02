@@ -6,7 +6,7 @@
   <title>AKS MiniMart – Admin Dashboard &amp; Barcode Scanner</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2315803d'/><text x='16' y='21' font-size='13' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'>AKS</text></svg>" />
   <link rel="stylesheet" href="/css/styles.css?v=3" />
-  <link rel="stylesheet" href="/css/admin.css?v=3" />
+  <link rel="stylesheet" href="/css/admin.css?v=4" />
 </head>
 <body>
   <!-- First-Time Initial Super Admin Setup Wizard -->
@@ -155,7 +155,8 @@
 
   <!-- Main Admin Shell -->
   <div id="admin-shell" class="admin-layout" style="display:none;">
-    <aside class="admin-sidebar">
+    <div id="admin-sidebar-backdrop" class="admin-sidebar-backdrop" onclick="toggleAdminMenu(false)"></div>
+    <aside class="admin-sidebar" id="admin-sidebar">
       <div class="sidebar-brand" id="admin-sidebar-brand">
         <div class="brand-mark" id="admin-brand-mark">AKS</div>
         <img id="admin-brand-logo-img" src="" alt="Logo" style="display:none; width:38px; height:38px; object-fit:contain; border-radius:8px; background:#fff; padding:2px;" />
@@ -186,9 +187,12 @@
 
     <div class="admin-main">
       <header class="admin-topbar">
-        <div>
-          <h2 id="topbar-title" style="font-size:1.15rem; font-weight:700;">Dashboard Overview</h2>
-          <span id="topbar-subtitle" style="font-size:0.78rem; color:var(--slate-500);">AKS MiniMart Central Backend</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <button type="button" class="btn btn-secondary btn-sm mobile-menu-btn" id="admin-menu-toggle" onclick="toggleAdminMenu()" aria-label="Open Menu">☰</button>
+          <div>
+            <h2 id="topbar-title" style="font-size:1.15rem; font-weight:700;">Dashboard Overview</h2>
+            <span id="topbar-subtitle" style="font-size:0.78rem; color:var(--slate-500);">AKS MiniMart Central Backend</span>
+          </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
           <button type="button" class="btn btn-secondary btn-sm" id="admin-theme-btn" onclick="toggleAdminTheme()">🌙 Dark</button>
@@ -208,6 +212,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="/lib/html5-qrcode.min.js"></script>
-  <script src="/js/admin.js?v=20"></script>
+  <script src="/js/admin.js?v=21"></script>
 </body>
 </html>
