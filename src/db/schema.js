@@ -13,6 +13,7 @@ if (!fs.existsSync(dataDir)) {
 const dbPath = path.join(dataDir, 'aks_minimart.db');
 let rawDb = new DatabaseSync(dbPath);
 let dbDirty = false;
+let dbDirtyVersion = 0;
 let cloudRestored = false;
 let cloudRestorePromise = null;
 
@@ -69,6 +70,7 @@ const db = {
         const res = stmt.run(...normalizeParams(args));
         if (isWrite && res.changes > 0) {
           dbDirty = true;
+          dbDirtyVersion += 1;
           scheduleCloudBackup(dbPath);
         }
         return {
@@ -722,5 +724,8 @@ module.exports = {
   ensureCloudRestored,
   flushCloudBackup,
   isDbDirty: () => dbDirty,
-  clearDbDirty: () => { dbDirty = false; },
+  getDbDirtyVersion: () => dbDirtyVersion,
+  clearDbDirty: (version) => {
+    if (version === undefined || version === dbDirtyVersion) dbDirty = false;
+  },
 };

@@ -13,6 +13,7 @@ function isCloudSyncEnabled() {
 
 const CLOUD_KEY = 'aks_minimart_db_snapshot_v1';
 let lastSyncAt = 0;
+let backupQueue = Promise.resolve();
 
 async function restoreDbFromCloud(dbPath) {
   const { url, token } = getUpstashConfig();
@@ -33,7 +34,7 @@ async function restoreDbFromCloud(dbPath) {
   return false;
 }
 
-async function backupDbToCloudNow(dbPath) {
+async function backupDbToCloudOnce(dbPath) {
   const { url, token } = getUpstashConfig();
   if (!url || !token || !fs.existsSync(dbPath)) return false;
   try {
@@ -45,13 +46,25 @@ async function backupDbToCloudNow(dbPath) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(b64),
+      // Prevent a stalled Redis request from holding a Vercel function open.
+      signal: AbortSignal.timeout(8000),
     });
     if (res.ok) {
       lastSyncAt = Date.now();
       return true;
     }
-  } catch (_) {}
+  } catch (err) {
+    console.warn('[Cloud Sync] Database backup failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
+  }
   return false;
+}
+
+function backupDbToCloudNow(dbPath) {
+  // Serialize snapshots so a slower, older request cannot overwrite a newer DB snapshot.
+  const task = () => backupDbToCloudOnce(dbPath);
+  const pending = backupQueue.then(task, task);
+  backupQueue = pending.catch(() => false);
+  return pending;
 }
 
 function scheduleCloudBackup(dbPath) {

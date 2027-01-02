@@ -22,8 +22,9 @@ module.exports = async (req, res) => {
       if (flushed) return;
       flushed = true;
       if (isDbDirty()) {
-        clearDbDirty();
-        await backupDbToCloudNow(dbPath).catch(() => {});
+        const version = getDbDirtyVersion();
+        const saved = await backupDbToCloudNow(dbPath).catch(() => false);
+        if (saved) clearDbDirty(version);
       }
     };
 
