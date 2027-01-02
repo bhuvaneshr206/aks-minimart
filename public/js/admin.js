@@ -296,24 +296,22 @@ async function enterAdminShell() {
     btn.style.display = allowed ? 'flex' : 'none';
   });
 
-  try {
-    const [catData, supData, brandData] = await Promise.all([
-      api('/api/admin/categories'),
-      api('/api/admin/suppliers'),
-      api('/api/admin/brand-settings'),
-    ]);
-    adminState.categories = catData.categories || [];
-    adminState.subcategories = catData.subcategories || [];
-    adminState.suppliers = supData.suppliers || [];
-    applyAdminBrand(brandData.brand);
-  } catch (_) {}
-
   const defaultSection = adminState.user.role === 'delivery_staff'
     ? 'orders'
     : adminState.user.role === 'inventory_manager'
       ? 'scanner'
       : 'dashboard';
   navigateTo(defaultSection);
+
+  Promise.all([
+    api('/api/admin/categories').then((catData) => {
+      adminState.categories = catData.categories || [];
+      adminState.subcategories = catData.subcategories || [];
+    }).catch(() => {}),
+    api('/api/admin/brand-settings').then((brandData) => {
+      applyAdminBrand(brandData.brand);
+    }).catch(() => {}),
+  ]);
   connectAdminSSE();
   if (!window._adminLivePoll) {
     window._adminLivePoll = setInterval(() => {

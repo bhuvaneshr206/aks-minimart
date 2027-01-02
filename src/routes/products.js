@@ -43,8 +43,8 @@ router.post('/upload-image', requirePermission('products:create'), upload.single
     }
     if (sharp) {
       const buf = await sharp(req.file.buffer)
-        .resize(900, 900, { fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 80 })
+        .resize(600, 600, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 75, effort: 2 })
         .toBuffer();
 
       if (process.env.VERCEL) {
