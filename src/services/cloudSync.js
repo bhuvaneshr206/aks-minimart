@@ -33,7 +33,7 @@ async function restoreDbFromCloud(dbPath) {
   return false;
 }
 
-async function backupDbToCloudNow(dbPath) {
+async function backupDbToCloudOnce(dbPath) {
   const { url, token } = getUpstashConfig();
   if (!url || !token || !fs.existsSync(dbPath)) return false;
   try {
@@ -45,13 +45,25 @@ async function backupDbToCloudNow(dbPath) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(b64),
+      signal: AbortSignal.timeout(8000),
     });
     if (res.ok) {
       lastSyncAt = Date.now();
       return true;
     }
-  } catch (_) {}
+  } catch (err) {
+    console.warn('[Cloud Sync] Database backup failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
+  }
   return false;
+}
+
+let backupQueue = Promise.resolve();
+
+function backupDbToCloudNow(dbPath) {
+  const task = () => backupDbToCloudOnce(dbPath);
+  const pending = backupQueue.then(task, task);
+  backupQueue = pending.catch(() => false);
+  return pending;
 }
 
 function scheduleCloudBackup(dbPath) {
