@@ -271,10 +271,34 @@ async function loadDashboard() {
     document.getElementById('customer-dashboard-view').style.display = 'block';
     document.getElementById('dash-cust-name').textContent = `Hi, ${data.profile.full_name}`;
     switchAccTab(custState.activeTab);
+    connectCustomerSSE();
+    if (!window._custLivePoll) {
+      window._custLivePoll = setInterval(() => {
+        if (!custState.token || document.hidden) return;
+        if (['orders', 'tracking', 'payments', 'notifications'].includes(custState.activeTab)) {
+          loadDashboard();
+        }
+      }, 15000);
+    }
   } catch (_) {
     document.getElementById('customer-auth-view').style.display = 'flex';
     document.getElementById('customer-dashboard-view').style.display = 'none';
   }
+}
+
+function connectCustomerSSE() {
+  if (!window.EventSource || window._custSse) return;
+  try {
+    const es = new EventSource('/api/events');
+    window._custSse = es;
+    const refresh = () => {
+      if (custState.token && ['orders', 'tracking', 'payments', 'notifications'].includes(custState.activeTab)) {
+        loadDashboard();
+      }
+    };
+    es.addEventListener('order_updated', refresh);
+    es.addEventListener('stock_updated', refresh);
+  } catch (_) {}
 }
 
 window.customerLogout = () => {
