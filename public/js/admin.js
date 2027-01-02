@@ -2647,40 +2647,64 @@ async function renderBrandSection() {
 
 window.uploadBrandLogo = async () => {
   const fileInput = document.getElementById('bs-logo-file');
-  if (!fileInput.files?.[0]) return showToast('Select a logo image first.', 'warning');
-  const compressed = await compressImageFile(fileInput.files[0], 512);
-  const fd = new FormData();
-  fd.append('image', compressed);
+  const original = fileInput?.files?.[0];
+  if (!original) return showToast('Select a logo image first.', 'warning');
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(original.type)) {
+    return showToast('Choose a PNG, JPG, WebP or GIF logo image.', 'error');
+  }
+
   try {
-    const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
-    const logoInput = document.getElementById('bs-logo-url');
-    if (logoInput) logoInput.value = data.image_url;
-    const prev = document.getElementById('bs-logo-preview');
-    if (prev) {
-      prev.src = data.image_url;
-      prev.style.display = 'block';
+    // Store the compressed image itself in brand_settings. Do not use the
+    // product-upload URL: Vercel filesystem uploads are not durable.
+    const compressed = await compressImageFile(original, 512);
+    const logoDataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read the logo image.'));
+      reader.readAsDataURL(compressed);
+    });
+    if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(logoDataUrl)) {
+      throw new Error('The selected file could not be converted to a supported image.');
+    }
+    if (logoDataUrl.length > 6 * 1024 * 1024) {
+      throw new Error('Logo is too large. Choose a smaller image (under 4 MB before compression).');
     }
 
-    // Persist the logo immediately. Previously the upload only filled the form;
-    // refreshing before clicking Save discarded the new logo.
+    const prev = document.getElementById('bs-logo-preview');
+    if (prev) {
+      prev.src = logoDataUrl;
+      prev.style.display = 'block';
+    }
+    const logoInput = document.getElementById('bs-logo-url');
+    if (logoInput) logoInput.value = logoDataUrl;
+
     const saved = await api('/api/admin/brand-settings', {
       method: 'PUT',
       body: JSON.stringify({
         store_name: document.getElementById('bs-name').value,
         tagline: document.getElementById('bs-tagline').value,
-        logo_url: data.image_url,
+        logo_url: logoDataUrl,
         support_phone: document.getElementById('bs-phone').value,
         support_email: document.getElementById('bs-email').value,
         support_hours: document.getElementById('bs-hours').value,
         delivery_eta_text: document.getElementById('bs-eta').value,
       }),
     });
-    applyAdminBrand(saved.brand);
+    if (!saved?.persisted || saved.brand?.logo_url !== logoDataUrl) {
+      throw new Error('The server did not confirm permanent logo storage. Please retry.');
+    }
+
+    // Read the saved record back from the server before reporting success.
+    const verified = await api('/api/admin/brand-settings');
+    if (verified?.brand?.logo_url !== logoDataUrl) {
+      throw new Error('Logo save verification failed. Please retry.');
+    }
+    applyAdminBrand(verified.brand);
     fileInput.value = '';
-    showToast('Logo uploaded and saved. It will remain after refresh.');
-    renderBrandSection();
+    showToast('Logo saved permanently. Refresh the website to check it.');
+    await renderBrandSection();
   } catch (err) {
-    showToast(err.message, 'error');
+    showToast(err.message || 'Logo upload failed. Please try again.', 'error');
   }
 };
 
