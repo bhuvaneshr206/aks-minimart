@@ -371,7 +371,6 @@ function navigateTo(section) {
   else if (section === 'scanner') renderScannerSection();
   else if (section === 'products') renderProductsSection();
   else if (section === 'inventory') renderInventorySection();
-  else if (section === 'suppliers') renderSuppliersSection();
   else if (section === 'orders') renderOrdersSection();
   else if (section === 'customers') renderCustomersSection();
   else if (section === 'support') renderSupportSection();
