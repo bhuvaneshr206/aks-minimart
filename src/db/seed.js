@@ -55,9 +55,7 @@ function seedDatabase() {
   }
 
   const catCount = db.prepare('SELECT COUNT(*) as count FROM categories').get().count;
-  if (catCount > 0) {
-    return;
-  }
+  if (catCount === 0) {
 
   // Categories
   const insertCategory = db.prepare(`
@@ -94,6 +92,71 @@ function seedDatabase() {
   ];
   for (const [catName, subName] of subcats) {
     insertSubcat.run(catIds[catName], subName, slugify(subName));
+  }
+  }
+
+  // Seed Mini Mart, Dairy Products & Snacks & Drinks catalog (no fruits)
+  const seededCatalog = db.prepare("SELECT COUNT(*) as cnt FROM admin_audit_logs WHERE action = 'seed_minimart_catalog_v1'").get().cnt;
+  if (seededCatalog === 0) {
+    const getCatId = (name) => {
+      const row = db.prepare('SELECT id FROM categories WHERE name = ?').get(name);
+      return row ? row.id : null;
+    };
+    const items = [
+      {
+        name: 'Indian Basmati Rice', brand: 'AKS Select', barcode: '8901000101011',
+        desc: 'Extra long grain aromatic aged basmati rice.', cat: 'Mini Mart',
+        weight: 1, weightUnit: 'kg', pack: 'Pouch', selling: 110, mrp: 130, stock: 40, stockUnit: 'Kilogram', img: '/images/prod-rice.jpg', allowKg: 1,
+      },
+      {
+        name: 'Pure Sunflower Oil', brand: 'Gold Harvest', barcode: '8901000101028',
+        desc: '100% natural refined sunflower cooking oil.', cat: 'Mini Mart',
+        weight: 1, weightUnit: 'L', pack: 'Bottle', selling: 145, mrp: 165, stock: 35, stockUnit: 'Litre', img: '/images/prod-oil.jpg', allowKg: 0,
+      },
+      {
+        name: 'Fresh Toned Milk', brand: 'AKS Dairy', barcode: '8901000102018',
+        desc: 'Pasteurised & homogenised fresh toned milk.', cat: 'Dairy Products',
+        weight: 500, weightUnit: 'ml', pack: 'Pouch', selling: 28, mrp: 30, stock: 50, stockUnit: 'Packet', img: '/images/prod-milk.jpg', allowKg: 0,
+      },
+      {
+        name: 'Fresh Dairy Curd', brand: 'AKS Dairy', barcode: '8901000102025',
+        desc: 'Natural & creamy fresh set curd.', cat: 'Dairy Products',
+        weight: 400, weightUnit: 'g', pack: 'Cup', selling: 38, mrp: 42, stock: 30, stockUnit: 'Piece', img: '/images/prod-curd.jpg', allowKg: 0,
+      },
+      {
+        name: 'Glucose Biscuits', brand: 'AKS Bakery', barcode: '8901000103015',
+        desc: 'Crisp golden glucose biscuits rich in wheat & milk.', cat: 'Snacks & Drinks',
+        weight: 200, weightUnit: 'g', pack: 'Packet', selling: 20, mrp: 20, stock: 60, stockUnit: 'Packet', img: '/images/prod-biscuits.jpg', allowKg: 0,
+      },
+      {
+        name: 'Crispy Salted Potato Chips', brand: 'Classic Crunch', barcode: '8901000103022',
+        desc: '100% natural potatoes with classic sea salt.', cat: 'Snacks & Drinks',
+        weight: 120, weightUnit: 'g', pack: 'Packet', selling: 30, mrp: 35, stock: 45, stockUnit: 'Packet', img: '/images/prod-chips.jpg', allowKg: 0,
+      },
+    ];
+    const insProd = db.prepare(`
+      INSERT OR IGNORE INTO products (
+        name, slug, brand, primary_barcode, description, category_id,
+        weight, weight_unit, packaging_type, purchase_price, selling_price, mrp,
+        status, data_source, allow_kg_selection
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'active', 'internal', ?)
+    `);
+    const insBc = db.prepare('INSERT OR IGNORE INTO product_barcodes (product_id, barcode, barcode_format, is_primary) VALUES (?, ?, ?, 1)');
+    const insImg = db.prepare('INSERT INTO product_images (product_id, image_url, source, is_primary, sort_order) VALUES (?, ?, ?, 1, 0)');
+    const insInv = db.prepare('INSERT OR IGNORE INTO inventory (product_id, total_stock, available_stock, reserved_stock, sold_quantity, min_stock_level, stock_unit) VALUES (?, ?, ?, 0, 0, 10, ?)');
+
+    for (const p of items) {
+      const catId = getCatId(p.cat);
+      if (!catId) continue;
+      const r = insProd.run(p.name, slugify(p.name) + '-' + p.barcode.slice(-4), p.brand, p.barcode, p.desc, catId, p.weight, p.weightUnit, p.pack, p.selling, p.mrp, p.allowKg);
+      if (r.changes > 0) {
+        const pid = r.lastInsertRowid;
+        insBc.run(pid, p.barcode, 'EAN_13');
+        insImg.run(pid, p.img, 'generated');
+        insInv.run(pid, p.stock, p.stock, p.stockUnit);
+      }
+    }
+    db.prepare("INSERT INTO admin_audit_logs (admin_username, admin_role, action, entity_type, new_values) VALUES ('system', 'system', 'seed_minimart_catalog_v1', 'system', 'Seeded Mini Mart, Dairy & Snacks products')").run();
   }
 }
 
