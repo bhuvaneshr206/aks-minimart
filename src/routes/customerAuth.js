@@ -146,8 +146,8 @@ function getGoogleRedirectUri(req) {
   }
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
   const host = req.headers['x-forwarded-host'] || req.get('host') || '';
-  if (process.env.VERCEL && host.endsWith('.vercel.app') && host !== 'aksminimart.vercel.app') {
-    return 'https://aksminimart.vercel.app/api/customer/auth/google/callback';
+  if (process.env.VERCEL && host.endsWith('.vercel.app') && host !== 'aks-minimart.vercel.app') {
+    return 'https://aks-minimart.vercel.app/api/customer/auth/google/callback';
   }
   return `${proto}://${host}/api/customer/auth/google/callback`;
 }
