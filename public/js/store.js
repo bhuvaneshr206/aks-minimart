@@ -947,21 +947,38 @@ window.storeCustomerLogout = () => {
   showToast('Logged out.');
 };
 
-// Real-time SSE listener for instant Admin -> Customer price & stock sync
+// Real-time SSE + background sync for instant Admin -> Customer price, stock & new barcode product updates
 function connectSSE() {
-  const evtSource = new EventSource('/api/events');
-  evtSource.addEventListener('product_updated', () => {
-    loadCategories();
-    loadCatalog();
-  });
-  evtSource.addEventListener('stock_updated', () => {
-    loadCatalog();
-  });
-  evtSource.addEventListener('catalog_refresh', () => {
-    loadCategories();
-    loadCatalog();
-    loadFrontOffers();
-  });
+  try {
+    const evtSource = new EventSource('/api/events');
+    evtSource.addEventListener('product_updated', () => {
+      loadCategories();
+      loadCatalog();
+    });
+    evtSource.addEventListener('stock_updated', () => {
+      loadCatalog();
+    });
+    evtSource.addEventListener('catalog_refresh', () => {
+      loadCategories();
+      loadCatalog();
+      loadFrontOffers();
+    });
+  } catch (_) {}
+  if (!window._storeLivePoll) {
+    window._storeLivePoll = setInterval(() => {
+      if (document.hidden) return;
+      loadCategories();
+      loadCatalog();
+      loadFrontOffers();
+    }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        loadCategories();
+        loadCatalog();
+        loadFrontOffers();
+      }
+    });
+  }
 }
 
 async function loadFrontOffers() {
