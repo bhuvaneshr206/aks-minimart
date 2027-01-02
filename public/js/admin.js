@@ -1835,7 +1835,12 @@ window.saveQuickProductDraft = () => submitQuickProduct('draft');
 async function submitQuickProduct(status) {
   const qpFile = document.getElementById('qp-img-file');
   if (qpFile && qpFile.files?.[0]) {
-    await uploadQuickImage('qp-img-file', 'qp-img', 'qp-img-preview');
+    const uploadedImageUrl = await uploadQuickImage('qp-img-file', 'qp-img', 'qp-img-preview');
+    // Do not silently publish a product without its selected image when upload fails.
+    if (!uploadedImageUrl) {
+      showToast('Product image upload failed. Please retry or remove the selected image.', 'error');
+      return;
+    }
   }
   const imgUrl = document.getElementById('qp-img').value.trim();
   const unit = document.getElementById('qp-unit').value;
