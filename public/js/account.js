@@ -329,10 +329,7 @@ window.switchAccTab = (tab) => {
       <form id="prof-form" style="max-width:420px;">
         <div class="field-group"><label>Full Name</label><input type="text" id="p-name" value="${d.profile.full_name}" required /></div>
         <div class="field-group"><label>Mobile Number</label><input type="tel" id="p-mobile" value="${d.profile.mobile || ''}" placeholder="Enter 10-digit mobile number" /></div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-          <button type="submit" class="btn btn-primary">Save Profile &amp; Next →</button>
-          <button type="button" class="btn btn-secondary" onclick="custState.activeTab='addresses'; renderAccountTab();">Next: My Addresses →</button>
-        </div>
+        <button type="submit" class="btn btn-primary">Save Profile &amp; Next →</button>
       </form>
     `;
     document.getElementById('prof-form').addEventListener('submit', async (e) => {
