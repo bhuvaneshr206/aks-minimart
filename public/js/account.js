@@ -328,16 +328,34 @@ window.switchAccTab = (tab) => {
       </p>
       <form id="prof-form" style="max-width:420px;">
         <div class="field-group"><label>Full Name</label><input type="text" id="p-name" value="${d.profile.full_name}" required /></div>
-        <div class="field-group"><label>Mobile Number</label><input type="tel" id="p-mobile" value="${d.profile.mobile || ''}" /></div>
-        <button type="submit" class="btn btn-primary">Save Profile</button>
+        <div class="field-group"><label>Mobile Number</label><input type="tel" id="p-mobile" value="${d.profile.mobile || ''}" placeholder="Enter 10-digit mobile number" /></div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <button type="submit" class="btn btn-primary">Save Profile &amp; Next →</button>
+          <button type="button" class="btn btn-secondary" onclick="custState.activeTab='addresses'; renderAccountTab();">Next: My Addresses →</button>
+        </div>
       </form>
     `;
     document.getElementById('prof-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const fullName = document.getElementById('p-name').value.trim();
+      const mobileVal = document.getElementById('p-mobile').value.trim();
       await custApi('/api/customer/account/profile', {
         method: 'PATCH',
-        body: JSON.stringify({ full_name: document.getElementById('p-name').value, mobile: document.getElementById('p-mobile').value }),
+        body: JSON.stringify({ full_name: fullName, mobile: mobileVal }),
       });
+      try {
+        const emailKey = (d.profile.email || '').toLowerCase();
+        if (emailKey) {
+          const allSaved = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+          allSaved[emailKey] = {
+            ...(allSaved[emailKey] || {}),
+            customer_email: emailKey,
+            customer_name: fullName,
+            customer_phone: mobileVal,
+          };
+          localStorage.setItem('aks_saved_checkout', JSON.stringify(allSaved));
+        }
+      } catch (_) {}
       showToast('Profile saved! Now add or verify your delivery address.');
       custState.activeTab = 'addresses';
       loadDashboard();
