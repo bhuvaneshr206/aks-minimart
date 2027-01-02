@@ -2546,6 +2546,17 @@ async function renderAuditSection() {
     if (status.needs_setup) {
       document.getElementById('setup-view').style.display = 'flex';
       document.getElementById('login-view').style.display = 'none';
+      const lockedBox = document.getElementById('setup-locked-box');
+      const setupForm = document.getElementById('setup-form');
+      const secretWrap = document.getElementById('setup-secret-wrap');
+      if (status.setup_locked) {
+        if (lockedBox) lockedBox.style.display = 'block';
+        if (setupForm) setupForm.style.display = 'none';
+      } else {
+        if (lockedBox) lockedBox.style.display = 'none';
+        if (setupForm) setupForm.style.display = 'flex';
+        if (secretWrap) secretWrap.style.display = status.requires_setup_secret ? 'flex' : 'none';
+      }
     } else {
       document.getElementById('setup-view').style.display = 'none';
       document.getElementById('login-view').style.display = 'flex';

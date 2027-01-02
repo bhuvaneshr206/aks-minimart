@@ -272,7 +272,7 @@ router.post('/login', async (req, res) => {
       requires_2fa: true,
       method: user.two_factor_method || 'email_otp',
       challenge_token: challengeToken,
-      ...(devOtp ? { dev_otp: devOtp } : {}),
+      ...(!isProdEnv() && devOtp ? { dev_otp: devOtp } : {}),
     });
   }
 
@@ -342,6 +342,11 @@ router.post('/login/verify-2fa', (req, res) => {
 
 // 5. Admin Password Recovery via Verified Business Email
 router.post('/admin/forgot-password', async (req, res) => {
+  if (isProdEnv() && !isEmailConfigured()) {
+    return res.status(503).json({
+      error: 'Admin password recovery via email is disabled because email delivery (RESEND_API_KEY or SMTP) is not configured. Update ADMIN_PASSWORD in Vercel Environment Variables.',
+    });
+  }
   const { email } = req.body || {};
   if (!isValidEmail(email)) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -364,7 +369,7 @@ router.post('/admin/forgot-password', async (req, res) => {
     res.json({
       ok: true,
       message: 'If a verified admin account matches that email, a recovery OTP has been sent.',
-      ...(mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
+      ...(!isProdEnv() && mailRes.dev_otp ? { dev_otp: mailRes.dev_otp } : {}),
     });
   } catch (err) {
     res.status(429).json({ error: err.message });
