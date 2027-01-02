@@ -639,15 +639,17 @@ async function openCheckoutModal() {
   form.style.display = 'flex';
   state.customerEmail = (loggedInCustomer.email || '').toLowerCase();
   const savedCheckout = (() => {
-    try { return JSON.parse(localStorage.getItem('aks_saved_checkout') || 'null'); } catch (_) { return null; }
+    try {
+      const raw = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+      if (raw && raw[state.customerEmail]) return raw[state.customerEmail];
+      if (raw && raw.customer_email && raw.customer_email.toLowerCase() === state.customerEmail) return raw;
+      return null;
+    } catch (_) { return null; }
   })();
 
-  if (!document.getElementById('cust-name').value) {
-    document.getElementById('cust-name').value = (savedCheckout && savedCheckout.customer_name) || loggedInCustomer.full_name || '';
-  }
-  if (!document.getElementById('cust-phone').value) {
-    document.getElementById('cust-phone').value = (savedCheckout && savedCheckout.customer_phone) || loggedInCustomer.mobile || '';
-  }
+  // Always reset name/phone/address for the current logged-in customer so another account's data never leaks
+  document.getElementById('cust-name').value = (savedCheckout && savedCheckout.customer_name) || loggedInCustomer.full_name || '';
+  document.getElementById('cust-phone').value = (savedCheckout && savedCheckout.customer_phone) || loggedInCustomer.mobile || '';
 
   const choiceBox = document.getElementById('saved-address-choice');
   const previewEl = document.getElementById('saved-address-preview');
@@ -655,8 +657,9 @@ async function openCheckoutModal() {
     choiceBox.style.display = 'block';
     previewEl.textContent = `${savedCheckout.delivery_address || ''} • Mobile: ${savedCheckout.customer_phone || ''}`;
     window.selectSavedAddressMode(true);
-  } else if (choiceBox) {
-    choiceBox.style.display = 'none';
+  } else {
+    if (choiceBox) choiceBox.style.display = 'none';
+    window.selectSavedAddressMode(false);
   }
 
   await loadCheckoutPaymentOptions();
@@ -673,7 +676,8 @@ window.selectSavedAddressMode = (usePrevious) => {
   const fields = ['cust-street', 'cust-village', 'cust-city', 'cust-post', 'cust-taluk', 'cust-district', 'cust-pincode', 'cust-landmark', 'cust-instructions'];
   if (usePrevious) {
     try {
-      const s = JSON.parse(localStorage.getItem('aks_saved_checkout') || 'null');
+      const raw = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+      const s = (raw && raw[state.customerEmail]) || (raw && raw.customer_email && raw.customer_email.toLowerCase() === state.customerEmail ? raw : null);
       if (s) {
         if (document.getElementById('cust-street')) document.getElementById('cust-street').value = s.street || '';
         if (document.getElementById('cust-village')) document.getElementById('cust-village').value = s.village || '';
@@ -747,20 +751,30 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
         saved.unshift(entry);
         localStorage.setItem('aks_my_orders', JSON.stringify(saved.slice(0, 100)));
       }
-      localStorage.setItem('aks_saved_checkout', JSON.stringify({
-        customer_name: entry.customer_name,
-        customer_phone: entry.customer_phone,
-        street: addrSnap.street,
-        village: addrSnap.village,
-        city: addrSnap.city,
-        post: addrSnap.post,
-        taluk: addrSnap.taluk,
-        district: addrSnap.district,
-        pincode: addrSnap.pincode,
-        landmark: document.getElementById('cust-landmark')?.value.trim() || '',
-        instructions: document.getElementById('cust-instructions')?.value.trim() || '',
-        delivery_address: addrSnap.delivery_address,
-      }));
+      if (state.customerEmail) {
+        const allSaved = (() => {
+          try {
+            const parsed = JSON.parse(localStorage.getItem('aks_saved_checkout') || '{}');
+            return parsed && typeof parsed === 'object' && !parsed.village ? parsed : {};
+          } catch (_) { return {}; }
+        })();
+        allSaved[state.customerEmail] = {
+          customer_email: state.customerEmail,
+          customer_name: entry.customer_name,
+          customer_phone: entry.customer_phone,
+          street: addrSnap.street,
+          village: addrSnap.village,
+          city: addrSnap.city,
+          post: addrSnap.post,
+          taluk: addrSnap.taluk,
+          district: addrSnap.district,
+          pincode: addrSnap.pincode,
+          landmark: document.getElementById('cust-landmark')?.value.trim() || '',
+          instructions: document.getElementById('cust-instructions')?.value.trim() || '',
+          delivery_address: addrSnap.delivery_address,
+        };
+        localStorage.setItem('aks_saved_checkout', JSON.stringify(allSaved));
+      }
     } catch (_) {}
     state.cart = [];
     saveCart();
