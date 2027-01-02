@@ -14,7 +14,7 @@ function isCloudSyncEnabled() {
 
 const CLOUD_KEY = 'aks_minimart_db_snapshot_v1';
 const SNAPSHOT_PREFIX = 'gzip-v1:';
-const SQLITE_HEADER = Buffer.from('SQLite format 3\\0', 'binary');
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary');
 
 function isValidSqliteBuffer(buf) {
   return Buffer.isBuffer(buf) && buf.length > 100 && buf.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER);
