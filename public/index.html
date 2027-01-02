@@ -12,7 +12,6 @@
   <meta name="apple-mobile-web-app-title" content="AKS MiniMart" />
   <meta name="description" content="Shop fresh groceries, chicken, dairy, fruits, vegetables, juices, and snacks at AKS MiniMart with fast local delivery." />
   <link rel="stylesheet" href="/css/styles.css?v=3" />
-  <link rel="stylesheet" href="/lib/leaflet/leaflet.css" />
 </head>
 <body>
   <header class="store-header">
@@ -193,37 +192,39 @@
           </div>
         </div>
 
-        <!-- Interactive Google Maps / GPS Pin Picker -->
-        <div id="checkout-map-wrapper">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
-            <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
-            </div>
-          </div>
-          <div style="display:flex; gap:8px; margin-bottom:8px;">
-            <input type="text" id="cust-pincode" placeholder="Search Village, Street, Landmark, or 6-digit Pin Code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
-            <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
-          </div>
-          <div id="delivery-map" style="height:220px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; font-size:0.76rem;">
-            <span id="map-pin-coords" style="color:var(--green-800); font-weight:600;">Tap map, search, or click "Use My Current Location"</span>
-            <span id="map-gps-accuracy" style="color:var(--slate-600); font-weight:600;"></span>
-          </div>
-          <div id="delivery-zone-status" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:0.82rem; font-weight:600;"></div>
-        </div>
-
-        <div id="structured-address-preview" style="display:none; background:var(--slate-100); border:1px solid var(--slate-200); border-radius:8px; padding:8px 10px; font-size:0.78rem; color:var(--slate-700);"></div>
-
         <div>
-          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Locality / Village / PIN *</label>
-          <input type="text" id="cust-location" required placeholder="Auto-filled: Locality, City, PIN" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Door No. / Street / House Name (Optional)</label>
+          <input type="text" id="cust-street" placeholder="e.g. 12/A, Gandhi Nagar Street" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
         </div>
-        <div>
-          <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Full Delivery Address *</label>
-          <textarea id="cust-address" required rows="2" placeholder="House no, street, locality, city, district, state, PIN..." style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;"></textarea>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Village *</label>
+            <input type="text" id="cust-village" required placeholder="Enter Village" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">City / Town *</label>
+            <input type="text" id="cust-city" required placeholder="Enter City or Town" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Post (Post Office) *</label>
+            <input type="text" id="cust-post" required placeholder="Enter Post Office" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Taluk *</label>
+            <input type="text" id="cust-taluk" required placeholder="Enter Taluk" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">District *</label>
+            <input type="text" id="cust-district" required placeholder="Enter District" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">PIN Code *</label>
+            <input type="text" id="cust-pincode" required maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN Code" style="width:100%; padding:9px 12px; border:1px solid var(--slate-300); border-radius:8px;" />
+          </div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <div>
@@ -235,7 +236,7 @@
             <input type="text" id="cust-instructions" placeholder="Call on arrival, leave at gate..." style="width:100%; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
           </div>
         </div>
-        <button type="button" class="btn btn-outline-green btn-sm" id="confirm-location-btn" onclick="confirmDeliveryLocation()" style="width:100%;">✅ Confirm Delivery Location &amp; Save to Profile</button>
+        <button type="button" class="btn btn-outline-green btn-sm" id="confirm-location-btn" onclick="confirmDeliveryLocation()" style="width:100%;">✅ Save Delivery Address to Profile</button>
 
         <!-- Payment Method Selector -->
         <div>
@@ -299,7 +300,6 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/lib/leaflet/leaflet.js"></script>
-  <script src="/js/store.js?v=8"></script>
+  <script src="/js/store.js?v=9"></script>
 </body>
 </html>

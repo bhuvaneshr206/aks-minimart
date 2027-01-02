@@ -224,10 +224,9 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
 
   const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
   const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
-  if (parsedLat !== null && !isValidCoordinate(parsedLat, parsedLng)) {
-    return res.status(400).json({ error: 'Invalid delivery GPS coordinates.' });
-  }
-  const zoneEval = evaluateDeliveryLocation(parsedLat, parsedLng);
+  const zoneEval = (parsedLat !== null && parsedLng !== null && isValidCoordinate(parsedLat, parsedLng))
+    ? evaluateDeliveryLocation(parsedLat, parsedLng)
+    : { serviceable: true, zone: null, delivery_fee: paySettings ? Number(paySettings.delivery_fee || 30) : 30, min_free_delivery: paySettings ? Number(paySettings.free_delivery_above || 499) : 499 };
   if (!zoneEval.serviceable) {
     return res.status(400).json({ error: zoneEval.message });
   }
@@ -585,12 +584,19 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     return res.status(400).json({ error: 'Customer name, phone, and delivery address are required.' });
   }
 
+  const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
+  if (paySettings && paySettings.accepting_orders === 0) {
+    return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
+  }
+  if (paySettings && !paySettings.enable_cod) {
+    return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
+  }
+
   const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
   const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
-  if (parsedLat !== null && !isValidCoordinate(parsedLat, parsedLng)) {
-    return res.status(400).json({ error: 'Invalid delivery GPS coordinates.' });
-  }
-  const zoneEval = evaluateDeliveryLocation(parsedLat, parsedLng);
+  const zoneEval = (parsedLat !== null && parsedLng !== null && isValidCoordinate(parsedLat, parsedLng))
+    ? evaluateDeliveryLocation(parsedLat, parsedLng)
+    : { serviceable: true, zone: null, delivery_fee: paySettings ? Number(paySettings.delivery_fee || 30) : 30, min_free_delivery: paySettings ? Number(paySettings.free_delivery_above || 499) : 499 };
   if (!zoneEval.serviceable) {
     return res.status(400).json({ error: zoneEval.message });
   }
@@ -600,14 +606,6 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     });
   }
   const finalPaymentMethod = 'Cash on Delivery';
-
-  const paySettings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
-  if (paySettings && paySettings.accepting_orders === 0) {
-    return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
-  }
-  if (paySettings && !paySettings.enable_cod) {
-    return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
-  }
 
   const initialPaymentStatus = 'cod_pending';
 

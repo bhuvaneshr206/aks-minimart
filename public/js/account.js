@@ -290,79 +290,58 @@ window.switchAccTab = (tab) => {
   } else if (tab === 'addresses') {
     body.innerHTML = `
       <h2 style="margin-bottom:14px;">My Addresses</h2>
-      <div style="margin-bottom:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-          <label style="font-size:0.84rem; font-weight:700;">Pin Your Location 📍 (Tap Map or Use GPS)</label>
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline-green btn-sm" onclick="useAccGpsLocation()">📍 USE MY CURRENT LOCATION</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="acc-retry-gps-btn" onclick="useAccGpsLocation()" style="display:none;">🔄 Retry Location</button>
-          </div>
-        </div>
-        <div style="position:relative; margin-bottom:8px;">
-          <div style="display:flex; gap:8px;">
-            <input type="text" id="a-pincode" autocomplete="off" placeholder="Search street, building, locality, or 6-digit PIN code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
-            <button type="button" class="btn btn-secondary btn-sm" onclick="lookupAccPincode()">Find 📍</button>
-          </div>
-          <div id="acc-search-results" style="display:none; position:absolute; left:0; right:0; top:100%; margin-top:4px; background:#fff; border:1px solid var(--slate-300); border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.14); max-height:220px; overflow-y:auto; z-index:900;"></div>
-        </div>
-        <div id="acc-address-map" style="height:210px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
-        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-top:4px; font-size:0.76rem;">
-          <span id="acc-map-coords" style="color:var(--green-800); font-weight:600;">Tap on map, search, or click "Use My Current Location"</span>
-          <span id="acc-gps-accuracy" style="color:var(--slate-600); font-weight:600;"></span>
-        </div>
-        <div id="acc-gps-help" style="display:none; margin-top:6px; padding:8px 10px; background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; font-size:0.75rem; color:#92400e;"></div>
-        <div id="acc-overwrite-prompt" style="display:none; margin-top:6px; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:8px 10px; font-size:0.76rem; color:#1e40af; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"></div>
-      </div>
       <form id="addr-form" style="display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--slate-200);">
         <input type="text" id="a-label" placeholder="Label (Home/Work)" value="Home" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
-        <input type="text" id="a-rec" placeholder="Recipient Name" value="${d.profile.full_name}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
-        <input type="tel" id="a-phone" placeholder="Mobile" value="${d.profile.mobile || ''}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
-        <input type="text" id="a-loc" placeholder="Village / Post / Area" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
-        <input type="text" id="a-line" placeholder="Full Street Address (with Post, Village & Pin Code)" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px; grid-column:1/-1;" />
-        <button type="submit" class="btn btn-primary btn-sm">+ Add Address</button>
+        <input type="text" id="a-rec" placeholder="Recipient Name *" value="${d.profile.full_name}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="tel" id="a-phone" placeholder="Mobile *" value="${d.profile.mobile || ''}" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-street" placeholder="Door No. / Street (Optional)" style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-village" placeholder="Village *" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-city" placeholder="City / Town *" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-post" placeholder="Post (Post Office) *" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-taluk" placeholder="Taluk *" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-district" placeholder="District *" required style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <input type="text" id="a-pincode" placeholder="PIN Code (6 digits) *" required maxlength="6" pattern="[0-9]{6}" style="padding:8px; border:1px solid var(--slate-300); border-radius:8px;" />
+        <button type="submit" class="btn btn-primary btn-sm" style="grid-column:1/-1;">+ Save Address</button>
       </form>
       ${d.addresses.length === 0 ? '<p style="color:var(--slate-500);">No saved addresses yet.</p>' : d.addresses.map((a) => `
         <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; border:1px solid var(--slate-200); border-radius:8px; margin-bottom:8px;">
-          <div><strong>${a.label}</strong> • ${a.recipient_name} (${a.phone})<div style="font-size:0.84rem; color:var(--slate-600);">${a.address_line}, ${a.delivery_location}${a.lat && a.lng ? ` <span style="color:var(--green-700);font-size:0.75rem;">(📍 ${Number(a.lat).toFixed(4)}, ${Number(a.lng).toFixed(4)})</span>` : ''}</div></div>
+          <div><strong>${a.label}</strong> • ${a.recipient_name} (${a.phone})<div style="font-size:0.84rem; color:var(--slate-600);">${a.address_line}</div></div>
           <button class="btn btn-danger btn-sm" onclick="deleteAddr(${a.id})">Delete</button>
         </div>
       `).join('')}
     `;
-    accAddressManuallyEdited = false;
-    accPinnedLat = null;
-    accPinnedLng = null;
-    accPinnedAccuracyM = null;
-    accDetectedPincode = '';
-    setTimeout(() => initAccAddressMap(), 50);
-    const pinEl = document.getElementById('a-pincode');
-    if (pinEl) {
-      pinEl.addEventListener('input', (e) => {
-        if (/^\d{6}$/.test(e.target.value.trim())) lookupAccPincode();
-      });
-    }
-    const locEl = document.getElementById('a-loc');
-    const lineEl = document.getElementById('a-line');
-    if (locEl) locEl.addEventListener('input', () => { accAddressManuallyEdited = true; });
-    if (lineEl) lineEl.addEventListener('input', () => { accAddressManuallyEdited = true; });
 
     document.getElementById('addr-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const street = document.getElementById('a-street').value.trim();
+      const village = document.getElementById('a-village').value.trim();
+      const city = document.getElementById('a-city').value.trim();
+      const post = document.getElementById('a-post').value.trim();
+      const taluk = document.getElementById('a-taluk').value.trim();
+      const district = document.getElementById('a-district').value.trim();
+      const pincode = document.getElementById('a-pincode').value.trim();
+      const addressLine = [
+        street,
+        `Village: ${village}`,
+        `Post: ${post}`,
+        `Taluk: ${taluk}`,
+        `City: ${city}`,
+        `District: ${district}`,
+        `PIN: ${pincode}`,
+      ].filter(Boolean).join(', ');
       await custApi('/api/customer/account/addresses', {
         method: 'POST',
         body: JSON.stringify({
           label: document.getElementById('a-label').value,
           recipient_name: document.getElementById('a-rec').value,
           phone: document.getElementById('a-phone').value,
-          delivery_location: document.getElementById('a-loc').value,
-          address_line: document.getElementById('a-line').value,
-          pincode: accDetectedPincode || (/^\d{6}$/.test((document.getElementById('a-pincode')?.value || '').trim()) ? document.getElementById('a-pincode').value.trim() : null),
-          lat: accPinnedLat,
-          lng: accPinnedLng,
-          accuracy_m: accPinnedAccuracyM,
+          delivery_location: `${village}, ${district}, PIN ${pincode}`,
+          address_line: addressLine,
+          pincode,
           is_default: d.addresses.length === 0,
         }),
       });
-      showToast('Address & coordinates saved!');
+      showToast('Address saved!');
       loadDashboard();
     });
   } else if (tab === 'orders') {
@@ -668,270 +647,3 @@ window.toggleAccountTheme = () => {
 
 applyAccountTheme(localStorage.getItem('aks_theme') || 'light');
 
-let accMap = null;
-let accMapHandle = null;
-let accMarker = null;
-let accAccuracyCircle = null;
-let accPinnedLat = null;
-let accPinnedLng = null;
-let accPinnedAccuracyM = null;
-let accDetectedPincode = '';
-let accAddressManuallyEdited = false;
-let accPendingDetectedGeo = null;
-let cancelActiveAccGps = null;
-const accGeocodeCache = new Map();
-
-function formatAccAccuracyLabel(accuracyM) {
-  return window.AKSMappls ? window.AKSMappls.formatAccuracy(accuracyM) : `${Math.round(Number(accuracyM))} m`;
-}
-
-window.applyAccDetectedAddress = () => {
-  if (!accPendingDetectedGeo) return;
-  const { areaLabel, formattedAddress, pinCode } = accPendingDetectedGeo;
-  const pinInput = document.getElementById('a-pincode');
-  const locInput = document.getElementById('a-loc');
-  const lineInput = document.getElementById('a-line');
-  if (pinInput && pinCode) pinInput.value = pinCode;
-  if (locInput) locInput.value = areaLabel;
-  if (lineInput) lineInput.value = formattedAddress;
-  accAddressManuallyEdited = false;
-  const promptEl = document.getElementById('acc-overwrite-prompt');
-  if (promptEl) promptEl.style.display = 'none';
-  showToast('Address updated from map pin.');
-};
-
-window.dismissAccDetectedAddress = () => {
-  const promptEl = document.getElementById('acc-overwrite-prompt');
-  if (promptEl) promptEl.style.display = 'none';
-};
-
-async function reverseGeocodeAccCoords(lat, lng) {
-  const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
-  if (accGeocodeCache.has(key)) return accGeocodeCache.get(key);
-  const geo = await window.AKSMappls.reverseGeocode(lat, lng);
-  if (geo) accGeocodeCache.set(key, geo);
-  return geo;
-}
-
-async function setAccMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
-  accPinnedLat = Number(Number(lat).toFixed(6));
-  accPinnedLng = Number(Number(lng).toFixed(6));
-  if (accuracyM !== null && Number.isFinite(Number(accuracyM))) {
-    accPinnedAccuracyM = Math.round(Number(accuracyM));
-  } else if (accuracyM === null) {
-    accPinnedAccuracyM = null;
-  }
-
-  const coordsEl = document.getElementById('acc-map-coords');
-  const accEl = document.getElementById('acc-gps-accuracy');
-  if (coordsEl) coordsEl.textContent = `Pinned 📍 ${accPinnedLat}, ${accPinnedLng} (Fetching address...)`;
-  if (accEl) {
-    if (accPinnedAccuracyM !== null) {
-      const q = window.AKSMappls.getAccuracyQuality(accPinnedAccuracyM);
-      accEl.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
-      accEl.textContent = `GPS Accuracy: ${q.label}`;
-    } else {
-      accEl.style.color = 'var(--slate-600)';
-      accEl.textContent = 'Manual Pin';
-    }
-  }
-
-  if (accMap && window.AKSMappls) {
-    accMarker = window.AKSMappls.setMarker(accMap, accMarker, {
-      lat: accPinnedLat,
-      lng: accPinnedLng,
-      draggable: true,
-      title: 'Drag to your exact house / building',
-      onDragEnd: (newLat, newLng) => setAccMapPin(newLat, newLng, null, null),
-    });
-    if (accAccuracyCircle && typeof accAccuracyCircle.remove === 'function') {
-      try { accAccuracyCircle.remove(); } catch (_) {}
-      accAccuracyCircle = null;
-    }
-    if (accPinnedAccuracyM && accPinnedAccuracyM <= 5000) {
-      const isPoor = accPinnedAccuracyM > 500;
-      accAccuracyCircle = window.AKSMappls.drawCircle(accMap, {
-        lat: accPinnedLat,
-        lng: accPinnedLng,
-        radius: accPinnedAccuracyM,
-        color: isPoor ? '#d97706' : '#16a34a',
-      });
-    }
-    const targetZoom = accPinnedAccuracyM && accPinnedAccuracyM > 3000
-      ? 12
-      : accPinnedAccuracyM && accPinnedAccuracyM > 500
-        ? 14
-        : 16;
-    if (accMapHandle) accMapHandle.setView(accPinnedLat, accPinnedLng, targetZoom);
-  }
-
-  try {
-    const geo = await reverseGeocodeAccCoords(accPinnedLat, accPinnedLng);
-    if (geo) {
-      const pinCode = (extraPostInfo && extraPostInfo.pincode) || geo.pincode || '';
-      accDetectedPincode = pinCode;
-      const areaParts = [
-        (extraPostInfo && extraPostInfo.name) || geo.locality,
-        geo.city && geo.city !== geo.locality ? geo.city : '',
-        pinCode ? `PIN ${pinCode}` : '',
-      ].filter(Boolean);
-      const areaLabel = areaParts.join(', ') || geo.district || 'Pinned Location';
-      const formattedAddress = geo.formatted_address || areaLabel;
-
-      const pinInput = document.getElementById('a-pincode');
-      const locInput = document.getElementById('a-loc');
-      const lineInput = document.getElementById('a-line');
-      const promptEl = document.getElementById('acc-overwrite-prompt');
-
-      const hasManualContent = Boolean(accAddressManuallyEdited && lineInput && lineInput.value.trim());
-      if (hasManualContent) {
-        accPendingDetectedGeo = { areaLabel, formattedAddress, pinCode };
-        if (promptEl) {
-          promptEl.style.display = 'flex';
-          promptEl.innerHTML = `
-            <span>New pin address detected: <strong>${areaLabel}</strong></span>
-            <span style="display:flex; gap:6px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="applyAccDetectedAddress()">Update Address</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="dismissAccDetectedAddress()">Keep Mine</button>
-            </span>
-          `;
-        }
-      } else {
-        if (pinInput && pinCode && !/^\d{6}$/.test(pinInput.value.trim())) pinInput.value = pinCode;
-        if (locInput) locInput.value = areaLabel;
-        if (lineInput) lineInput.value = formattedAddress;
-        if (promptEl) promptEl.style.display = 'none';
-      }
-      if (coordsEl) coordsEl.textContent = `Pinned 📍 ${accPinnedLat}, ${accPinnedLng} • ${areaLabel}`;
-    }
-  } catch (_) {
-    if (coordsEl) coordsEl.textContent = `Pinned 📍 ${accPinnedLat}, ${accPinnedLng}`;
-  }
-}
-
-async function initAccAddressMap() {
-  const mapEl = document.getElementById('acc-address-map');
-  if (!mapEl || !window.AKSMappls) return;
-
-  if (accMapHandle && accMapHandle.remove) {
-    accMapHandle.remove();
-    accMap = null;
-    accMapHandle = null;
-    accMarker = null;
-    accAccuracyCircle = null;
-  }
-
-  const searchInput = document.getElementById('a-pincode');
-  const resultsEl = document.getElementById('acc-search-results');
-  if (searchInput && resultsEl) {
-    window.AKSMappls.attachAddressAutocomplete({
-      inputEl: searchInput,
-      resultsEl,
-      onSelect: (place) => {
-        searchInput.value = place.display_name || place.name || '';
-        setAccMapPin(place.lat, place.lng, { pincode: place.pincode, name: place.locality || place.name }, null);
-      },
-    });
-  }
-
-  accMapHandle = await window.AKSMappls.createMap('acc-address-map', {
-    zoom: 13,
-    onClick: (lat, lng) => setAccMapPin(lat, lng, null, null),
-  });
-  if (accMapHandle && accMapHandle.map) {
-    accMap = accMapHandle.map;
-    setTimeout(() => { if (accMapHandle) accMapHandle.resize(); }, 200);
-  }
-}
-
-window.useAccGpsLocation = () => {
-  const coordsEl = document.getElementById('acc-map-coords');
-  const accEl = document.getElementById('acc-gps-accuracy');
-  const retryBtn = document.getElementById('acc-retry-gps-btn');
-  const helpEl = document.getElementById('acc-gps-help');
-
-  if (cancelActiveAccGps) {
-    cancelActiveAccGps();
-    cancelActiveAccGps = null;
-  }
-
-  if (!navigator.geolocation) {
-    if (coordsEl) coordsEl.textContent = 'GPS not supported on this device. Search or tap the map 📍';
-    if (accEl) accEl.textContent = 'GPS Unavailable';
-    if (helpEl) {
-      helpEl.style.display = 'block';
-      helpEl.innerHTML = 'Your browser does not support GPS. Please search your area or drag the pin on the map.';
-    }
-    return showToast('GPS is not supported on this device. Search or tap the map.', 'warning');
-  }
-
-  if (coordsEl) coordsEl.textContent = 'Acquiring precise device GPS... (Allow Location if prompted)';
-  if (accEl) {
-    accEl.style.color = 'var(--slate-600)';
-    accEl.textContent = 'Locking GPS...';
-  }
-  if (helpEl) helpEl.style.display = 'none';
-
-  cancelActiveAccGps = window.AKSMappls.requestHighAccuracyGps({
-    maxWaitMs: 9000,
-    onProgress: (pos) => {
-      const acc = Math.round(pos.coords.accuracy || 0);
-      if (accEl && acc > 45) {
-        accEl.textContent = `Refining GPS (${formatAccAccuracyLabel(acc)})...`;
-      }
-    },
-    onSuccess: (pos) => {
-      cancelActiveAccGps = null;
-      const acc = Math.round(pos.coords.accuracy || 0);
-      setAccMapPin(pos.coords.latitude, pos.coords.longitude, null, acc);
-      if (retryBtn) retryBtn.style.display = 'inline-flex';
-      if (acc > 500) {
-        if (helpEl) {
-          helpEl.style.display = 'block';
-          helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAccAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
-            ${window.AKSMappls.getPreciseLocationInstructionsHtml()}
-          `;
-        }
-        showToast(`Approximate location only (${formatAccAccuracyLabel(acc)}). Retry Location or drag pin manually.`, 'warning');
-      } else {
-        if (helpEl) helpEl.style.display = 'none';
-        showToast(`GPS location detected (${formatAccAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
-      }
-    },
-    onError: (err) => {
-      cancelActiveAccGps = null;
-      if (retryBtn) retryBtn.style.display = 'inline-flex';
-      const msg = (err && err.message) || 'Unable to detect GPS location.';
-      if (coordsEl) coordsEl.textContent = msg;
-      if (accEl) {
-        accEl.style.color = '#991b1b';
-        accEl.textContent = 'GPS Unavailable';
-      }
-      if (helpEl) {
-        helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMappls.getPreciseLocationInstructionsHtml()}`;
-      }
-      showToast(msg, 'warning');
-    },
-  });
-};
-
-window.lookupAccPincode = async () => {
-  const pinInput = document.getElementById('a-pincode');
-  const resultsEl = document.getElementById('acc-search-results');
-  const raw = (pinInput ? pinInput.value : '').trim();
-  if (!raw || raw.length < 2) return showToast('Enter a street, building, locality, or 6-digit PIN code.', 'warning');
-
-  try {
-    const places = await window.AKSMappls.searchAddress(raw);
-    if (Array.isArray(places) && places.length > 0) {
-      if (resultsEl) resultsEl.style.display = 'none';
-      const first = places[0];
-      await setAccMapPin(first.lat, first.lng, { pincode: first.pincode, name: first.locality || first.name }, null);
-      showToast(`Pinned ${first.name || raw} on Mappls!`);
-      return;
-    }
-  } catch (_) {}
-  showToast(`Could not find "${raw}" on Mappls. Try another spelling or PIN code.`, 'warning');
-};

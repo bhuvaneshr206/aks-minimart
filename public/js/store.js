@@ -424,14 +424,6 @@ document.getElementById('search-input').addEventListener('input', (e) => {
   }, 250);
 });
 
-let deliveryMap = null;
-let deliveryMapHandle = null;
-let deliveryMapInitPromise = null;
-let deliveryMarker = null;
-let deliveryAccuracyCircle = null;
-let autoGpsTried = false;
-let publicZonesCache = [];
-
 let storePaymentSettings = {
   accepting_orders: 1,
   enable_cod_fee: 1,
@@ -443,7 +435,7 @@ let storePaymentSettings = {
   free_delivery_above: 499,
 };
 
-function computeClientCharges(zoneEval) {
+function computeClientCharges() {
   const subtotal = state.cart.reduce((s, c) => s + c.selling_price * c.quantity, 0);
   const ps = storePaymentSettings || {};
   const method = document.getElementById('payment-method')?.value || '';
@@ -451,21 +443,16 @@ function computeClientCharges(zoneEval) {
   const codFee = method === 'Cash on Delivery' && ps.enable_cod_fee !== 0 ? Math.max(0, Number(ps.cod_fee ?? 20)) : 0;
   let delivery = 0;
   if (ps.enable_delivery_fee !== 0) {
-    if (zoneEval && zoneEval.zone) {
-      const minFree = Number(zoneEval.zone.min_free_delivery ?? 499);
-      delivery = minFree > 0 && subtotal >= minFree ? 0 : Number(zoneEval.zone.delivery_fee ?? 30);
-    } else {
-      const minFree = Number(ps.free_delivery_above ?? 499);
-      const baseFee = Number(ps.delivery_fee ?? 30);
-      delivery = minFree > 0 && subtotal >= minFree ? 0 : baseFee;
-    }
+    const minFree = Number(ps.free_delivery_above ?? 499);
+    const baseFee = Number(ps.delivery_fee ?? 30);
+    delivery = minFree > 0 && subtotal >= minFree ? 0 : baseFee;
   }
   const total = Math.round((subtotal + packingFee + codFee + delivery) * 100) / 100;
   return { subtotal, packingFee, codFee, delivery, total };
 }
 
-function updateCheckoutSummaryWithZone(zoneEval) {
-  const { subtotal, packingFee, codFee, delivery, total } = computeClientCharges(zoneEval);
+function updateCheckoutSummaryWithZone() {
+  const { subtotal, packingFee, codFee, delivery, total } = computeClientCharges();
   const sumEl = document.getElementById('checkout-summary');
   if (sumEl) {
     const pausedBanner = storePaymentSettings.accepting_orders === 0
@@ -476,419 +463,53 @@ function updateCheckoutSummaryWithZone(zoneEval) {
       <div style="display:flex; justify-content:space-between;"><span>Items (${state.cart.reduce((s, c) => s + c.quantity, 0)})</span><strong>${fmtINR(subtotal)}</strong></div>
       ${packingFee > 0 ? `<div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Packing Charge</span><strong>${fmtINR(packingFee)}</strong></div>` : ''}
       ${codFee > 0 ? `<div style="display:flex; justify-content:space-between; margin-top:4px; color:var(--amber-600);"><span>Cash on Delivery Fee</span><strong>${fmtINR(codFee)}</strong></div>` : ''}
-      <div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Delivery Charge ${zoneEval && zoneEval.zone ? '(' + zoneEval.zone.name + ')' : ''}</span><strong>${delivery === 0 ? 'FREE' : fmtINR(delivery)}</strong></div>
+      <div style="display:flex; justify-content:space-between; margin-top:4px;"><span>Delivery Charge</span><strong>${delivery === 0 ? 'FREE' : fmtINR(delivery)}</strong></div>
       <div style="display:flex; justify-content:space-between; margin-top:6px; padding-top:6px; border-top:1px solid var(--green-200); font-size:0.98rem;"><span><strong>Total Payable</strong></span><strong>${fmtINR(total)}</strong></div>
     `;
   }
 }
 
-async function checkDeliveryZoneForCoords(lat, lng) {
-  const statusEl = document.getElementById('delivery-zone-status');
-  const placeBtn = document.getElementById('place-order-btn');
-  const confirmBtn = document.getElementById('confirm-location-btn');
-  try {
-    const res = await fetch('/api/public/delivery-zones/check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lat, lng }),
-    });
-    const data = await res.json();
-    state.zoneServiceable = Boolean(data.serviceable);
-    state.zoneInfo = data;
-    if (statusEl) {
-      statusEl.style.display = 'block';
-      if (data.serviceable) {
-        statusEl.style.background = 'var(--green-50)';
-        statusEl.style.color = 'var(--green-800)';
-        statusEl.style.border = '1px solid var(--green-500)';
-        statusEl.textContent = data.zone
-          ? `✅ ${data.message} (Delivery fee: ₹${data.delivery_fee}, free above ₹${data.min_free_delivery})`
-          : `✅ ${data.message}`;
-      } else {
-        statusEl.style.background = '#fef2f2';
-        statusEl.style.color = '#991b1b';
-        statusEl.style.border = '1px solid #ef4444';
-        statusEl.textContent = `❌ ${data.message}`;
-      }
-    }
-    if (placeBtn) placeBtn.disabled = !data.serviceable;
-    if (confirmBtn) confirmBtn.disabled = !data.serviceable;
-    updateCheckoutSummaryWithZone(data);
-  } catch (_) {}
+function getStructuredCheckoutAddress() {
+  const street = (document.getElementById('cust-street')?.value || '').trim();
+  const village = (document.getElementById('cust-village')?.value || '').trim();
+  const city = (document.getElementById('cust-city')?.value || '').trim();
+  const post = (document.getElementById('cust-post')?.value || '').trim();
+  const taluk = (document.getElementById('cust-taluk')?.value || '').trim();
+  const district = (document.getElementById('cust-district')?.value || '').trim();
+  const pincode = (document.getElementById('cust-pincode')?.value || '').trim();
+
+  const parts = [
+    street,
+    village ? `Village: ${village}` : '',
+    post ? `Post: ${post}` : '',
+    taluk ? `Taluk: ${taluk}` : '',
+    city ? `City: ${city}` : '',
+    district ? `District: ${district}` : '',
+    pincode ? `PIN: ${pincode}` : '',
+  ].filter(Boolean);
+
+  return {
+    street,
+    village,
+    city,
+    post,
+    taluk,
+    district,
+    pincode,
+    delivery_location: [village || city, district, pincode ? `PIN ${pincode}` : ''].filter(Boolean).join(', ') || 'Delivery Address',
+    delivery_address: parts.join(', '),
+  };
 }
-
-const geocodeCache = new Map();
-let pendingDetectedGeo = null;
-
-function formatAccuracyLabel(accuracyM) {
-  if (accuracyM === null || accuracyM === undefined || !Number.isFinite(Number(accuracyM))) return '';
-  const m = Math.round(Number(accuracyM));
-  if (m >= 1000) return `±${(m / 1000).toFixed(1)} km (${m} m)`;
-  return `±${m} m`;
-}
-
-function getPreciseLocationInstructionsHtml() {
-  return `
-    <strong>How to enable Precise Location:</strong><br/>
-    • <strong>Android (Chrome):</strong> Settings → Location → App permissions → Chrome → Allow &amp; turn ON <em>Use precise location</em>.<br/>
-    • <strong>iPhone (Safari/Chrome):</strong> Settings → Privacy &amp; Security → Location Services → Browser → <em>While Using</em> &amp; turn ON <em>Precise Location</em>.
-  `;
-}
-
-window.applyDetectedAddress = () => {
-  if (!pendingDetectedGeo) return;
-  const { areaLabel, formattedAddress } = pendingDetectedGeo;
-  const locInput = document.getElementById('cust-location');
-  const addrInput = document.getElementById('cust-address');
-  if (locInput) locInput.value = areaLabel;
-  if (addrInput) addrInput.value = formattedAddress;
-  state.addressManuallyEdited = false;
-  const promptEl = document.getElementById('address-overwrite-prompt');
-  if (promptEl) promptEl.style.display = 'none';
-  showToast('Address updated from map pin.');
-};
-
-window.dismissDetectedAddress = () => {
-  const promptEl = document.getElementById('address-overwrite-prompt');
-  if (promptEl) promptEl.style.display = 'none';
-};
-
-async function reverseGeocodeCoords(lat, lng) {
-  const key = `${lat.toFixed(5)},${lng.toFixed(5)}`;
-  if (geocodeCache.has(key)) return geocodeCache.get(key);
-  const geo = await window.AKSMappls.reverseGeocode(lat, lng);
-  if (geo) geocodeCache.set(key, geo);
-  return geo;
-}
-
-async function setMapPin(lat, lng, extraPostInfo = null, accuracyM = null) {
-  state.pinnedLat = Number(Number(lat).toFixed(6));
-  state.pinnedLng = Number(Number(lng).toFixed(6));
-  if (accuracyM !== null && Number.isFinite(Number(accuracyM))) {
-    state.pinnedAccuracyM = Math.round(Number(accuracyM));
-  } else if (accuracyM === null) {
-    state.pinnedAccuracyM = null;
-  }
-  state.locationConfirmed = false;
-
-  const coordsEl = document.getElementById('map-pin-coords');
-  const accEl = document.getElementById('map-gps-accuracy');
-  if (coordsEl) {
-    coordsEl.textContent = `📍 ${state.pinnedLat}, ${state.pinnedLng} (Fetching address...)`;
-  }
-  if (accEl) {
-    if (state.pinnedAccuracyM !== null) {
-      const q = window.AKSMappls.getAccuracyQuality(state.pinnedAccuracyM);
-      accEl.style.color = q.level === 'high' ? 'var(--green-800)' : q.level === 'moderate' ? '#b45309' : '#991b1b';
-      accEl.textContent = `GPS Accuracy: ${q.label}`;
-    } else {
-      accEl.style.color = 'var(--slate-600)';
-      accEl.textContent = 'Manual Pin';
-    }
-  }
-
-  if (deliveryMap && window.AKSMappls) {
-    deliveryMarker = window.AKSMappls.setMarker(deliveryMap, deliveryMarker, {
-      lat: state.pinnedLat,
-      lng: state.pinnedLng,
-      draggable: true,
-      title: 'Drag to your exact house / building',
-      onDragEnd: (newLat, newLng) => setMapPin(newLat, newLng, null, null),
-    });
-
-    if (deliveryAccuracyCircle && typeof deliveryAccuracyCircle.remove === 'function') {
-      try { deliveryAccuracyCircle.remove(); } catch (_) {}
-      deliveryAccuracyCircle = null;
-    }
-    if (state.pinnedAccuracyM && state.pinnedAccuracyM <= 5000) {
-      const isPoor = state.pinnedAccuracyM > 500;
-      deliveryAccuracyCircle = window.AKSMappls.drawCircle(deliveryMap, {
-        lat: state.pinnedLat,
-        lng: state.pinnedLng,
-        radius: state.pinnedAccuracyM,
-        color: isPoor ? '#d97706' : '#16a34a',
-      });
-    }
-
-    const targetZoom = state.pinnedAccuracyM && state.pinnedAccuracyM > 3000
-      ? 12
-      : state.pinnedAccuracyM && state.pinnedAccuracyM > 500
-        ? 14
-        : 16;
-    if (deliveryMapHandle) {
-      deliveryMapHandle.setView(state.pinnedLat, state.pinnedLng, targetZoom);
-    }
-  }
-
-  checkDeliveryZoneForCoords(state.pinnedLat, state.pinnedLng);
-
-  try {
-    const geo = await reverseGeocodeCoords(state.pinnedLat, state.pinnedLng);
-    if (geo) {
-      const pinCode = (extraPostInfo && extraPostInfo.pincode) || geo.pincode || '';
-      const areaParts = [
-        (extraPostInfo && extraPostInfo.name) || geo.locality,
-        geo.city && geo.city !== geo.locality ? geo.city : '',
-        pinCode ? `PIN ${pinCode}` : '',
-      ].filter(Boolean);
-      const areaLabel = areaParts.join(', ') || geo.district || 'Pinned Location';
-      const formattedAddress = geo.formatted_address || areaLabel;
-
-      const locInput = document.getElementById('cust-location');
-      const addrInput = document.getElementById('cust-address');
-      const previewEl = document.getElementById('structured-address-preview');
-      const promptEl = document.getElementById('address-overwrite-prompt');
-
-      const hasManualContent = Boolean(state.addressManuallyEdited && addrInput && addrInput.value.trim());
-      if (hasManualContent) {
-        pendingDetectedGeo = { areaLabel, formattedAddress };
-        if (promptEl) {
-          promptEl.style.display = 'flex';
-          promptEl.innerHTML = `
-            <span>New pin address detected: <strong>${areaLabel}</strong></span>
-            <span style="display:flex; gap:6px;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="applyDetectedAddress()">Update Address</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="dismissDetectedAddress()">Keep Mine</button>
-            </span>
-          `;
-        }
-      } else {
-        if (locInput) locInput.value = areaLabel;
-        if (addrInput) addrInput.value = formattedAddress;
-        if (promptEl) promptEl.style.display = 'none';
-      }
-
-      if (coordsEl) coordsEl.textContent = `📍 ${state.pinnedLat}, ${state.pinnedLng} • ${areaLabel}`;
-      if (previewEl) {
-        const parts = [
-          geo.house_number && `<strong>House:</strong> ${geo.house_number}`,
-          geo.street && `<strong>Street:</strong> ${geo.street}`,
-          geo.locality && `<strong>Locality:</strong> ${geo.locality}`,
-          geo.city && `<strong>City:</strong> ${geo.city}`,
-          geo.district && `<strong>District:</strong> ${geo.district}`,
-          geo.state && `<strong>State:</strong> ${geo.state}`,
-          pinCode && `<strong>PIN:</strong> ${pinCode}`,
-        ].filter(Boolean);
-        if (parts.length) {
-          previewEl.style.display = 'block';
-          previewEl.innerHTML = parts.join(' • ');
-        }
-      }
-    }
-  } catch (_) {
-    if (coordsEl) coordsEl.textContent = `📍 ${state.pinnedLat}, ${state.pinnedLng}`;
-  }
-}
-
-window.lookupPincodeAndPinMap = async () => {
-  const pinInput = document.getElementById('cust-pincode');
-  const resultsEl = document.getElementById('cust-search-results');
-  const raw = (pinInput ? pinInput.value : '').trim();
-  if (!raw || raw.length < 2) {
-    return showToast('Enter a street, building, locality, or 6-digit PIN code.', 'warning');
-  }
-  const coordsEl = document.getElementById('map-pin-coords');
-  if (coordsEl) coordsEl.textContent = `Searching "${raw}" on map...`;
-
-  try {
-    const places = await window.AKSMappls.searchAddress(raw);
-    if (Array.isArray(places) && places.length > 0) {
-      if (resultsEl) resultsEl.style.display = 'none';
-      const first = places[0];
-      await setMapPin(first.lat, first.lng, { pincode: first.pincode, name: first.locality || first.name }, null);
-      showToast(`Pinned ${first.name || raw} on Mappls!`);
-      return;
-    }
-  } catch (_) {}
-
-  if (coordsEl) coordsEl.textContent = `No map match for "${raw}". Tap or drag the map pin manually.`;
-  showToast(`Could not find "${raw}" on Mappls. Try another spelling or 6-digit PIN code.`, 'warning');
-};
-
-async function loadAndDrawPublicZones() {
-  try {
-    const res = await fetch('/api/public/delivery-zones');
-    const data = await res.json();
-    publicZonesCache = data.zones || [];
-    if (!deliveryMap || !window.AKSMappls) return;
-    for (const z of publicZonesCache) {
-      if (!Array.isArray(z.polygon) || z.polygon.length < 3) continue;
-      const strokeColor = z.status === 'coming_soon' ? '#f59e0b' : (z.color || '#16a34a');
-      window.AKSMappls.drawPolygon(deliveryMap, z.polygon, { color: strokeColor, fillOpacity: 0.14 });
-    }
-  } catch (_) {}
-}
-
-async function initDeliveryMap() {
-  const mapEl = document.getElementById('delivery-map');
-  if (!mapEl || !window.AKSMappls) return;
-
-  const locInput = document.getElementById('cust-location');
-  const addrInput = document.getElementById('cust-address');
-  if (locInput && !locInput.dataset.manualBound) {
-    locInput.dataset.manualBound = '1';
-    locInput.addEventListener('input', () => { state.addressManuallyEdited = true; });
-  }
-  if (addrInput && !addrInput.dataset.manualBound) {
-    addrInput.dataset.manualBound = '1';
-    addrInput.addEventListener('input', () => { state.addressManuallyEdited = true; });
-  }
-
-  const searchInput = document.getElementById('cust-pincode');
-  const resultsEl = document.getElementById('cust-search-results');
-  if (searchInput && resultsEl) {
-    window.AKSMappls.attachAddressAutocomplete({
-      inputEl: searchInput,
-      resultsEl,
-      onSelect: (place) => {
-        searchInput.value = place.display_name || place.name || '';
-        setMapPin(place.lat, place.lng, { pincode: place.pincode, name: place.locality || place.name }, null);
-      },
-    });
-  }
-
-  if (!deliveryMap) {
-    if (!deliveryMapInitPromise) {
-      deliveryMapInitPromise = (async () => {
-        const cfg = await window.AKSMappls.getMapsConfig();
-        const defaultCenter = cfg.default_center || [11.4547, 77.4422];
-        const startLat = state.pinnedLat || defaultCenter[0];
-        const startLng = state.pinnedLng || defaultCenter[1];
-        deliveryMapHandle = await window.AKSMappls.createMap('delivery-map', {
-          center: [startLat, startLng],
-          zoom: state.pinnedLat ? 16 : 13,
-          onClick: (lat, lng) => setMapPin(lat, lng, null, null),
-        });
-        if (deliveryMapHandle && deliveryMapHandle.map) {
-          deliveryMap = deliveryMapHandle.map;
-          await loadAndDrawPublicZones();
-        }
-      })();
-    }
-    await deliveryMapInitPromise;
-  }
-
-  if (deliveryMapHandle) {
-    setTimeout(() => deliveryMapHandle.resize(), 150);
-    setTimeout(() => deliveryMapHandle.resize(), 400);
-  }
-}
-
-let cancelActiveCustGps = null;
-
-window.useCurrentGpsLocation = () => {
-  const coordsEl = document.getElementById('map-pin-coords');
-  const accEl = document.getElementById('map-gps-accuracy');
-  const retryBtn = document.getElementById('cust-retry-gps-btn');
-  const helpEl = document.getElementById('map-gps-help');
-
-  if (cancelActiveCustGps) {
-    cancelActiveCustGps();
-    cancelActiveCustGps = null;
-  }
-
-  if (!navigator.geolocation) {
-    if (coordsEl) coordsEl.textContent = 'GPS not supported on this device. Search or tap the map 📍';
-    if (accEl) accEl.textContent = 'GPS Unavailable';
-    if (helpEl) {
-      helpEl.style.display = 'block';
-      helpEl.innerHTML = 'Your browser does not support GPS. Please search your area or drag the pin on the map.';
-    }
-    return showToast('GPS is not supported on this device. Search or tap the map.', 'warning');
-  }
-
-  if (coordsEl) coordsEl.textContent = 'Acquiring precise device GPS... (Allow Location if prompted)';
-  if (accEl) {
-    accEl.style.color = 'var(--slate-600)';
-    accEl.textContent = 'Locking GPS...';
-  }
-  if (helpEl) helpEl.style.display = 'none';
-
-  cancelActiveCustGps = window.AKSMappls.requestHighAccuracyGps({
-    maxWaitMs: 9000,
-    onProgress: (pos) => {
-      const acc = Math.round(pos.coords.accuracy || 0);
-      if (accEl && acc > 45) {
-        accEl.textContent = `Refining GPS (${window.AKSMappls.formatAccuracy(acc)})...`;
-      }
-    },
-    onSuccess: (pos) => {
-      cancelActiveCustGps = null;
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      const acc = Math.round(pos.coords.accuracy || 0);
-      state.lastGpsLat = lat;
-      state.lastGpsLng = lng;
-      setMapPin(lat, lng, null, acc);
-
-      if (retryBtn) retryBtn.style.display = 'inline-flex';
-      if (acc > 500) {
-        if (helpEl) {
-          helpEl.style.display = 'block';
-          helpEl.innerHTML = `
-            <strong>Low GPS Accuracy (${formatAccuracyLabel(acc)}):</strong> Your device returned an approximate network/IP location, not true GPS. Click <strong>Retry Location</strong> outdoors/near a window, or search &amp; drag the pin manually.<br/>
-            ${window.AKSMappls.getPreciseLocationInstructionsHtml()}
-          `;
-        }
-        showToast(`Approximate location only (${formatAccuracyLabel(acc)}). Retry Location or drag pin manually.`, 'warning');
-      } else {
-        if (helpEl) helpEl.style.display = 'none';
-        showToast(`GPS location detected (${formatAccuracyLabel(acc)})! Drag pin to fine-tune if needed.`);
-      }
-    },
-    onError: (err) => {
-      cancelActiveCustGps = null;
-      if (retryBtn) retryBtn.style.display = 'inline-flex';
-      const msg = (err && err.message) || 'Unable to detect GPS location.';
-      if (coordsEl) coordsEl.textContent = msg;
-      if (accEl) {
-        accEl.style.color = '#991b1b';
-        accEl.textContent = 'GPS Unavailable';
-      }
-      if (helpEl) {
-        helpEl.style.display = 'block';
-        helpEl.innerHTML = `<strong>${msg}</strong><br/>${window.AKSMappls.getPreciseLocationInstructionsHtml()}`;
-      }
-      showToast(msg, 'warning');
-    },
-  });
-};
-
-window.recenterGpsPin = () => {
-  if (state.lastGpsLat && state.lastGpsLng) {
-    setMapPin(state.lastGpsLat, state.lastGpsLng, null, state.pinnedAccuracyM);
-  } else {
-    window.useCurrentGpsLocation();
-  }
-};
-
-window.toggleFullscreenMap = () => {
-  const wrap = document.getElementById('checkout-map-wrapper');
-  const btn = document.getElementById('map-fullscreen-btn');
-  if (!wrap) return;
-  const active = wrap.classList.toggle('map-fullscreen-active');
-  if (btn) btn.textContent = active ? '✕ Done Map' : '⛶ Full Map';
-  if (deliveryMapHandle) {
-    setTimeout(() => deliveryMapHandle.resize(), 150);
-  }
-};
 
 window.confirmDeliveryLocation = async () => {
   const name = document.getElementById('cust-name').value.trim();
   const phone = document.getElementById('cust-phone').value.trim();
-  const loc = document.getElementById('cust-location').value.trim();
-  const addr = document.getElementById('cust-address').value.trim();
   const landmark = document.getElementById('cust-landmark').value.trim();
   const instructions = document.getElementById('cust-instructions').value.trim();
+  const addr = getStructuredCheckoutAddress();
 
-  if (!state.pinnedLat || !state.pinnedLng) {
-    return showToast('Please pin your delivery location on the map first.', 'warning');
-  }
-  if (state.zoneServiceable === false) {
-    return showToast('Sorry! Delivery is not currently available at your selected location. This area is coming soon.', 'error');
-  }
-  if (!name || !phone || !addr) {
-    return showToast('Please enter your name, mobile number, and delivery address.', 'warning');
+  if (!name || !phone || !addr.village || !addr.city || !addr.post || !addr.taluk || !addr.district || !/^\d{6}$/.test(addr.pincode)) {
+    return showToast('Please enter Name, Mobile, Village, City, Post, Taluk, District, and 6-digit PIN Code.', 'warning');
   }
 
   const token = localStorage.getItem('aks_customer_token');
@@ -898,14 +519,12 @@ window.confirmDeliveryLocation = async () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          label: 'Confirmed Map Pin',
+          label: 'Home',
           recipient_name: name,
           phone,
-          delivery_location: loc || 'Map Pin',
-          address_line: addr,
-          lat: state.pinnedLat,
-          lng: state.pinnedLng,
-          accuracy_m: state.pinnedAccuracyM || null,
+          delivery_location: addr.delivery_location,
+          address_line: addr.delivery_address,
+          pincode: addr.pincode,
           landmark: landmark || null,
           delivery_instructions: instructions || null,
           is_default: true,
@@ -915,8 +534,8 @@ window.confirmDeliveryLocation = async () => {
   }
   state.locationConfirmed = true;
   const confirmBtn = document.getElementById('confirm-location-btn');
-  if (confirmBtn) confirmBtn.textContent = '✅ Delivery Location Confirmed & Saved!';
-  showToast('Delivery location confirmed and saved to your profile!');
+  if (confirmBtn) confirmBtn.textContent = '✅ Delivery Address Saved!';
+  showToast('Delivery address saved to your profile!');
 };
 
 let gatewayConfigured = false;
@@ -1026,8 +645,7 @@ async function openCheckoutModal() {
   }
 
   await loadCheckoutPaymentOptions();
-  updateCheckoutSummaryWithZone(state.zoneInfo);
-  initDeliveryMap();
+  updateCheckoutSummaryWithZone();
   handlePaymentMethodChange();
 }
 
@@ -1046,8 +664,9 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
     return;
   }
 
-  if (state.zoneServiceable === false) {
-    showToast('Sorry! Delivery is not currently available at your selected location. This area is coming soon.', 'error');
+  const addr = getStructuredCheckoutAddress();
+  if (!addr.village || !addr.city || !addr.post || !addr.taluk || !addr.district || !/^\d{6}$/.test(addr.pincode)) {
+    showToast('Please enter Village, City, Post, Taluk, District, and 6-digit PIN Code.', 'warning');
     return;
   }
 
@@ -1099,11 +718,11 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   const orderPayload = {
     customer_name: document.getElementById('cust-name').value,
     customer_phone: document.getElementById('cust-phone').value,
-    delivery_location: document.getElementById('cust-location').value.trim() || 'Map Pin',
-    delivery_address: document.getElementById('cust-address').value,
-    delivery_lat: state.pinnedLat,
-    delivery_lng: state.pinnedLng,
-    delivery_accuracy_m: state.pinnedAccuracyM || null,
+    delivery_location: addr.delivery_location,
+    delivery_address: addr.delivery_address,
+    delivery_lat: null,
+    delivery_lng: null,
+    delivery_accuracy_m: null,
     delivery_landmark: document.getElementById('cust-landmark')?.value.trim() || null,
     delivery_instructions: document.getElementById('cust-instructions')?.value.trim() || null,
     items: state.cart,
@@ -1340,20 +959,6 @@ window.openCustomerCareModal = () => {
   await loadCatalog();
   renderCart();
   connectSSE();
-  const pinEl = document.getElementById('cust-pincode');
-  if (pinEl) {
-    pinEl.addEventListener('input', (e) => {
-      if (/^\d{6}$/.test(e.target.value.trim())) {
-        lookupPincodeAndPinMap();
-      }
-    });
-    pinEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        lookupPincodeAndPinMap();
-      }
-    });
-  }
   const params = new URLSearchParams(window.location.search);
   if (params.get('checkout') === '1' && state.cart.length > 0) {
     window.history.replaceState({}, '', '/');

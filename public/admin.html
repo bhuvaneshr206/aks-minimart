@@ -7,7 +7,6 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2315803d'/><text x='16' y='21' font-size='13' font-weight='bold' text-anchor='middle' fill='white' font-family='sans-serif'>AKS</text></svg>" />
   <link rel="stylesheet" href="/css/styles.css?v=3" />
   <link rel="stylesheet" href="/css/admin.css?v=3" />
-  <link rel="stylesheet" href="/lib/leaflet/leaflet.css" />
 </head>
 <body>
   <!-- First-Time Initial Super Admin Setup Wizard -->
@@ -171,7 +170,6 @@
         <button class="sidebar-link" data-section="suppliers">🚚 Suppliers &amp; Purchases</button>
         <div class="sidebar-group-label">Orders, CRM &amp; Support</div>
         <button class="sidebar-link" data-section="orders">🛒 Orders Management</button>
-        <button class="sidebar-link" data-section="zones">🗺️ Delivery Zones &amp; Map</button>
         <button class="sidebar-link" data-section="customers">👥 Customers CRM</button>
         <button class="sidebar-link" data-section="support">🎧 Customer Care</button>
         <button class="sidebar-link" data-section="coupons">🎟️ Coupons &amp; Offers</button>
@@ -208,23 +206,9 @@
     </div>
   </div>
 
-  <!-- Order Delivery Map Modal -->
-  <div class="overlay" id="order-map-overlay">
-    <div class="modal-card" style="max-width:560px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 id="order-map-title" style="font-size:1.1rem; font-weight:700;">Customer Delivery Location</h3>
-        <button onclick="document.getElementById('order-map-overlay').classList.remove('open')" style="font-size:1.25rem; color:var(--slate-500);">✕</button>
-      </div>
-      <div id="order-map-info" style="font-size:0.86rem; color:var(--slate-600); margin-bottom:10px;"></div>
-      <div id="admin-order-map" style="height:280px; width:100%; border-radius:10px; border:1px solid var(--slate-300);"></div>
-      <div id="order-map-ext" style="margin-top:10px; text-align:right;"></div>
-    </div>
-  </div>
-
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/lib/leaflet/leaflet.js"></script>
   <script src="/lib/html5-qrcode.min.js"></script>
-  <script src="/js/admin.js?v=8"></script>
+  <script src="/js/admin.js?v=9"></script>
 </body>
 </html>
