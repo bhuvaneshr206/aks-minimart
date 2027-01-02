@@ -724,6 +724,7 @@ module.exports = {
   reopenDb,
   ensureCloudRestored,
   flushCloudBackup,
+  isCloudSyncEnabled,
   isDbDirty: () => dbDirty,
   setCloudBackupPaused: (paused) => { cloudBackupPaused = Boolean(paused); },
   getDbDirtyVersion: () => dbDirtyVersion,
