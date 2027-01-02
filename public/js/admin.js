@@ -958,9 +958,12 @@ function renderProductForm({ mode, productId, barcode, data_source, field_source
             </div>
             <div class="form-field">
               <label>Category *</label>
-              <select id="pf-category">
-                ${adminState.categories.map((c) => `<option value="${c.id}" ${c.id == catId ? 'selected' : ''}>${c.name}</option>`).join('')}
-              </select>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select id="pf-category" style="flex:1;">
+                  ${adminState.categories.map((c) => `<option value="${c.id}" ${c.id == catId ? 'selected' : ''}>${c.name}</option>`).join('')}
+                </select>
+                <button type="button" class="btn btn-outline-green btn-sm" onclick="addCategoryFromScannerForm()" title="Add new category">+ New</button>
+              </div>
             </div>
             <div class="form-field">
               <label>Weight / Size ${srcBadge('weight')}</label>
@@ -2569,3 +2572,23 @@ async function renderAuditSection() {
   }
 })();
 
+
+window.addCategoryFromScannerForm = async () => {
+  const name = prompt('Enter new category name (e.g. Chicken Rice, Dairy, Snacks):');
+  if (!name || !name.trim()) return;
+  try {
+    const res = await api('/api/admin/categories', {
+      method: 'POST',
+      body: JSON.stringify({ name: name.trim() }),
+    });
+    const catData = await api('/api/admin/categories');
+    adminState.categories = catData.categories || [];
+    const sel = document.getElementById('pf-category');
+    if (sel) {
+      sel.innerHTML = adminState.categories.map((c) => `<option value="${c.id}" ${c.id == res.id ? 'selected' : ''}>${c.name}</option>`).join('');
+    }
+    showToast(`Category "${name.trim()}" added!`);
+  } catch (err) {
+    showToast(err.message || 'Failed to add category', 'error');
+  }
+};
