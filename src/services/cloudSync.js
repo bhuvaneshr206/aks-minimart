@@ -14,6 +14,11 @@ function isCloudSyncEnabled() {
 
 const CLOUD_KEY = 'aks_minimart_db_snapshot_v1';
 const SNAPSHOT_PREFIX = 'gzip-v1:';
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary');
+
+function isValidSqliteBuffer(buf) {
+  return Buffer.isBuffer(buf) && buf.length > 100 && buf.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER);
+}
 let lastSyncAt = 0;
 
 async function restoreDbFromCloud(dbPath) {
@@ -34,10 +39,11 @@ async function restoreDbFromCloud(dbPath) {
       const encoded = stored.startsWith(SNAPSHOT_PREFIX) ? stored.slice(SNAPSHOT_PREFIX.length) : stored;
       const compressedOrRaw = Buffer.from(encoded, 'base64');
       const buf = stored.startsWith(SNAPSHOT_PREFIX) ? zlib.gunzipSync(compressedOrRaw) : compressedOrRaw;
-      if (buf.length > 100) {
+      if (isValidSqliteBuffer(buf)) {
         fs.writeFileSync(dbPath, buf);
         return true;
       }
+      console.warn('[Cloud Sync] Restore snapshot rejected: invalid SQLite file header.');
     }
   } catch (err) {
     console.warn('[Cloud Sync] Restore failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
@@ -50,6 +56,10 @@ async function backupDbToCloudOnce(dbPath) {
   if (!url || !token || !fs.existsSync(dbPath)) return false;
   try {
     const raw = fs.readFileSync(dbPath);
+    if (!isValidSqliteBuffer(raw)) {
+      console.warn('[Cloud Sync] Backup skipped: local file is not a valid SQLite database.');
+      return false;
+    }
     const compressed = zlib.gzipSync(raw, { level: 6 });
     const payload = SNAPSHOT_PREFIX + compressed.toString('base64');
     const res = await fetch(`${url}/set/${CLOUD_KEY}`, {
