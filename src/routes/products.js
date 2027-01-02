@@ -433,4 +433,24 @@ router.patch('/:id/toggle-kg', requirePermission('products:publish'), (req, res)
   res.json({ ok: true, allow_kg_selection: Boolean(next) });
 });
 
+router.delete('/:id', requirePermission('products:publish'), (req, res) => {
+  const existing = db.prepare('SELECT id, name FROM products WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Product not found.' });
+
+  const tx = db.transaction(() => {
+    try { db.prepare('DELETE FROM product_images WHERE product_id = ?').run(existing.id); } catch (_) {}
+    try { db.prepare('DELETE FROM product_barcodes WHERE product_id = ?').run(existing.id); } catch (_) {}
+    try { db.prepare('DELETE FROM product_variants WHERE product_id = ?').run(existing.id); } catch (_) {}
+    try { db.prepare('DELETE FROM inventory_transactions WHERE product_id = ?').run(existing.id); } catch (_) {}
+    try { db.prepare('DELETE FROM inventory WHERE product_id = ?').run(existing.id); } catch (_) {}
+    try { db.prepare('UPDATE order_items SET product_id = NULL WHERE product_id = ?').run(existing.id); } catch (_) {}
+    db.prepare('DELETE FROM products WHERE id = ?').run(existing.id);
+  });
+  tx();
+
+  logAudit(req.admin, 'delete_product', 'product', existing.id, { name: existing.name }, null, req);
+  broadcastEvent('product_updated', { product_id: existing.id, deleted: true });
+  res.json({ ok: true });
+});
+
 module.exports = router;

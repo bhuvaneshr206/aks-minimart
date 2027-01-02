@@ -1734,7 +1734,7 @@ async function renderProductsSection() {
                 <td>
                   <button class="btn btn-secondary btn-sm" onclick="navigateTo('scanner'); setTimeout(() => editProductInScanner(${p.id}), 60)">Edit</button>
                   ${can('products:publish') && p.status !== 'active' ? `<button class="btn btn-primary btn-sm" onclick="changeProductStatus(${p.id}, 'active')">Publish</button>` : ''}
-                  ${can('products:publish') && p.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="changeProductStatus(${p.id}, 'disabled')">Disable</button>` : ''}
+                  ${can('products:publish') ? `<button class="btn btn-danger btn-sm" onclick="deleteProduct(${p.id}, '${String(p.name).replace(/'/g, '')}')">Delete</button>` : ''}
                 </td>
               </tr>
             `;
@@ -1793,6 +1793,17 @@ window.uploadQuickImage = async (fileInputId, targetInputId, previewImgId) => {
   } catch (err) {
     showToast(err.message, 'error');
     return null;
+  }
+};
+
+window.deleteProduct = async (id, name) => {
+  if (!confirm(`Permanently delete "${name}"? This cannot be undone.`)) return;
+  try {
+    await api(`/api/admin/products/${id}`, { method: 'DELETE' });
+    showToast(`"${name}" deleted permanently.`);
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 };
 
