@@ -17,6 +17,12 @@ router.get('/dashboard', (req, res) => {
   ).all(cid, req.customer.normalized_email || req.customer.email || '');
   const itemsStmt = db.prepare('SELECT * FROM order_items WHERE order_id = ?');
   const enrichedOrders = orders.map((o) => ({ ...o, items: itemsStmt.all(o.id) }));
+  const paymentTransactions = db.prepare(`
+    SELECT id, payment_ref, gateway, gateway_order_id, gateway_payment_id, order_number, amount, currency, method, upi_vpa AS vpa, status, created_at
+    FROM payment_transactions
+    WHERE customer_id = ?
+    ORDER BY created_at DESC
+  `).all(cid);
 
   const savedProducts = db.prepare(`
     SELECT p.id, p.name, p.brand, p.selling_price, p.mrp, p.weight, p.weight_unit,
@@ -47,11 +53,86 @@ router.get('/dashboard', (req, res) => {
     },
     addresses,
     orders: enrichedOrders,
+    payment_transactions: paymentTransactions,
     saved_products: savedProducts,
     coupons,
     notifications,
     support_tickets: tickets,
   });
+});
+
+// Re-sync preserved customer orders if serverless instance cold-started
+router.post('/orders/sync', (req, res) => {
+  const { orders } = req.body || {};
+  if (!Array.isArray(orders) || orders.length === 0) {
+    return res.json({ synced: 0 });
+  }
+  const cid = req.customer.id;
+  const email = req.customer.normalized_email || req.customer.email || null;
+  let synced = 0;
+
+  const insertOrder = db.prepare(`
+    INSERT OR IGNORE INTO orders (
+      order_number, customer_id, customer_email, customer_name, customer_phone,
+      delivery_location, delivery_address, delivery_landmark, delivery_instructions,
+      subtotal, packing_fee, cod_fee, delivery_fee, total_amount,
+      payment_method, payment_status, payment_ref, delivery_otp, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertItem = db.prepare(`
+    INSERT INTO order_items (order_id, product_id, variant_id, product_name, unit_price, quantity, line_total)
+    VALUES (?, ?, NULL, ?, ?, ?, ?)
+  `);
+
+  for (const o of orders.slice(0, 50)) {
+    if (!o || !o.order_number) continue;
+    const existing = db.prepare('SELECT id FROM orders WHERE order_number = ?').get(String(o.order_number));
+    if (existing) continue;
+    const r = insertOrder.run(
+      String(o.order_number),
+      cid,
+      email,
+      String(o.customer_name || req.customer.full_name || 'Customer'),
+      String(o.customer_phone || req.customer.mobile || ''),
+      String(o.delivery_location || 'Delivery Address'),
+      String(o.delivery_address || o.delivery_location || 'Saved Address'),
+      o.delivery_landmark || null,
+      o.delivery_instructions || null,
+      Number(o.subtotal ?? o.total_amount ?? 0),
+      Number(o.packing_fee ?? 0),
+      Number(o.cod_fee ?? 0),
+      Number(o.delivery_fee ?? 0),
+      Number(o.total_amount ?? 0),
+      String(o.payment_method || 'Cash on Delivery'),
+      String(o.payment_status || 'cod_pending'),
+      o.payment_ref || null,
+      o.delivery_otp || null,
+      String(o.status || 'placed'),
+      o.created_at || new Date().toISOString().slice(0, 19).replace('T', ' ')
+    );
+    if (r.changes > 0 && Array.isArray(o.items)) {
+      for (const it of o.items) {
+        const qty = Math.max(1, parseInt(it.quantity || 1, 10));
+        const unit = Number(it.unit_price || 0);
+        const prod =
+          (it.product_id && db.prepare('SELECT id FROM products WHERE id = ?').get(it.product_id)) ||
+          (it.product_name && db.prepare('SELECT id FROM products WHERE LOWER(name) = LOWER(?) LIMIT 1').get(String(it.product_name).trim())) ||
+          db.prepare('SELECT id FROM products LIMIT 1').get();
+        if (prod) {
+          insertItem.run(
+            r.lastInsertRowid,
+            prod.id,
+            String(it.product_name || it.name || 'Item'),
+            unit,
+            qty,
+            Number(it.line_total ?? unit * qty)
+          );
+        }
+      }
+      synced++;
+    }
+  }
+  res.json({ ok: true, synced });
 });
 
 // Update profile

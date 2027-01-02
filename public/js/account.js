@@ -224,17 +224,47 @@ async function loadDashboard() {
   }
   try {
     const data = await custApi('/api/customer/account/dashboard');
+    const myEmail = (data.profile?.email || '').toLowerCase();
     try {
-      const localOrders = JSON.parse(localStorage.getItem('aks_my_orders') || '[]');
+      const allLocal = JSON.parse(localStorage.getItem('aks_my_orders') || '[]');
+      const myLocal = allLocal.filter((lo) => lo && lo.order_number && (!lo.customer_email || lo.customer_email.toLowerCase() === myEmail));
+      const otherLocal = allLocal.filter((lo) => lo && lo.customer_email && lo.customer_email.toLowerCase() !== myEmail);
       const serverOrders = data.orders || [];
-      const seen = new Set(serverOrders.map((o) => o.order_number));
-      const merged = [...serverOrders];
-      for (const lo of localOrders) {
-        if (lo && lo.order_number && !seen.has(lo.order_number)) {
-          merged.push(lo);
-        }
+      const seenServer = new Set(serverOrders.map((o) => o.order_number));
+      const missingOnServer = myLocal.filter((lo) => !seenServer.has(lo.order_number));
+
+      if (missingOnServer.length > 0) {
+        custApi('/api/customer/account/orders/sync', {
+          method: 'POST',
+          body: JSON.stringify({ orders: missingOnServer }),
+        }).catch(() => {});
       }
+
+      const merged = [...serverOrders, ...missingOnServer];
+      merged.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
       data.orders = merged;
+
+      const updatedLocal = merged.map((o) => ({
+        order_number: o.order_number,
+        customer_email: o.customer_email || myEmail,
+        customer_name: o.customer_name || data.profile?.full_name || '',
+        customer_phone: o.customer_phone || data.profile?.mobile || '',
+        delivery_location: o.delivery_location || '',
+        delivery_address: o.delivery_address || '',
+        delivery_otp: o.delivery_otp || '',
+        subtotal: o.subtotal ?? o.total_amount,
+        packing_fee: o.packing_fee ?? 0,
+        cod_fee: o.cod_fee ?? 0,
+        delivery_fee: o.delivery_fee ?? 0,
+        total_amount: o.total_amount,
+        payment_method: o.payment_method || 'Cash on Delivery',
+        payment_status: o.payment_status || 'cod_pending',
+        payment_ref: o.payment_ref || null,
+        status: o.status || 'placed',
+        items: o.items || [],
+        created_at: o.created_at || '',
+      }));
+      localStorage.setItem('aks_my_orders', JSON.stringify([...updatedLocal, ...otherLocal].slice(0, 120)));
     } catch (_) {}
     custState.dashboard = data;
     document.getElementById('customer-auth-view').style.display = 'none';
@@ -345,27 +375,89 @@ window.switchAccTab = (tab) => {
       loadDashboard();
     });
   } else if (tab === 'orders') {
-    body.innerHTML = `<h2 style="margin-bottom:14px;">My Orders</h2>` + (d.orders.length === 0 ? '<p>No orders placed yet.</p>' : d.orders.map((o) => {
-      const canCancel = o.status === 'placed' || o.status === 'preparing';
-      return `
-      <div style="border:1px solid var(--slate-200); border-radius:10px; padding:14px; margin-bottom:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
-          <strong>${o.order_number}</strong>
-          <div style="display:flex; align-items:center; gap:6px;">
-            <span class="badge ${o.status === 'cancelled' ? 'badge-red' : 'badge-green'}">${o.status.replace(/_/g, ' ')}</span>
-            ${canCancel ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelCustomerOrder('${o.order_number}')">Cancel Order</button>` : ''}
+    const allOrders = d.orders || [];
+    const activeCount = allOrders.filter((o) => ['placed', 'preparing', 'out_for_delivery'].includes(o.status)).length;
+    const historyCount = allOrders.filter((o) => ['delivered', 'cancelled'].includes(o.status)).length;
+
+    body.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+        <h2 style="margin:0;">My Orders (${allOrders.length})</h2>
+        <input type="search" id="order-history-search" placeholder="Search Order ID or item..." style="padding:7px 12px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem; min-width:210px;" />
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;" id="order-filter-tabs">
+        <button type="button" class="btn btn-primary btn-sm" data-filter="all">All Orders (${allOrders.length})</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-filter="current">Current Orders (${activeCount})</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-filter="history">Order History (${historyCount})</button>
+      </div>
+      <div id="orders-list-wrap"></div>
+    `;
+
+    let currentFilter = 'all';
+    const renderOrdersList = () => {
+      const q = (document.getElementById('order-history-search')?.value || '').trim().toLowerCase();
+      const filtered = allOrders.filter((o) => {
+        if (currentFilter === 'current' && !['placed', 'preparing', 'out_for_delivery'].includes(o.status)) return false;
+        if (currentFilter === 'history' && !['delivered', 'cancelled'].includes(o.status)) return false;
+        if (q) {
+          const hay = `${o.order_number} ${(o.items || []).map((i) => i.product_name).join(' ')} ${o.delivery_address || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const wrap = document.getElementById('orders-list-wrap');
+      if (!wrap) return;
+      if (filtered.length === 0) {
+        wrap.innerHTML = '<p style="color:var(--slate-500); padding:14px 0;">No orders found in this view.</p>';
+        return;
+      }
+      wrap.innerHTML = filtered.map((o) => {
+        const canCancel = o.status === 'placed' || o.status === 'preparing';
+        const isPaid = ['paid', 'bank_verified'].includes(String(o.payment_status || '').toLowerCase());
+        const statusBadge = o.status === 'cancelled' ? 'badge-red' : o.status === 'delivered' ? 'badge-green' : 'badge-amber';
+        return `
+        <div style="border:1px solid var(--slate-200); border-radius:12px; padding:14px; margin-bottom:12px; background:var(--white);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--slate-100); padding-bottom:8px;">
+            <div>
+              <strong style="font-size:0.96rem;">${o.order_number}</strong>
+              <div style="font-size:0.75rem; color:var(--slate-500);">Ordered on ${o.created_at || '-'}</div>
+            </div>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="badge ${statusBadge}">${String(o.status || 'placed').replace(/_/g, ' ').toUpperCase()}</span>
+              <button type="button" class="btn btn-outline-green btn-sm" onclick="switchAccTab('tracking')">Track</button>
+              ${canCancel ? `<button type="button" class="btn btn-danger btn-sm" onclick="cancelCustomerOrder('${o.order_number}')">Cancel</button>` : ''}
+            </div>
           </div>
-        </div>
-        <div style="font-size:0.85rem; color:var(--slate-600);">${o.items.map((i) => `${i.product_name} × ${i.quantity}`).join(', ')}</div>
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px;">
-          <div style="font-weight:700;">Total: ${fmtINR(o.total_amount)} <span style="font-size:0.78rem; font-weight:500; color:var(--slate-500);">(${o.payment_method || 'COD'} • ${o.payment_status || 'pending'})</span></div>
-          ${o.delivery_otp && o.status !== 'cancelled' && o.status !== 'delivered' ? `<div style="background:var(--green-50); border:1px dashed var(--green-600); padding:4px 10px; border-radius:8px; font-size:0.82rem; font-weight:800; color:var(--green-800);">🔐 Delivery OTP: ${o.delivery_otp}</div>` : ''}
-        </div>
-      </div>`;
-    }).join(''));
+          <div style="font-size:0.86rem; color:var(--slate-700); font-weight:600; margin-bottom:6px;">
+            ${(o.items || []).map((i) => `${i.product_name} × ${i.quantity}${i.line_total ? ` (${fmtINR(i.line_total)})` : ''}`).join(' • ')}
+          </div>
+          ${o.delivery_address ? `<div style="font-size:0.78rem; color:var(--slate-500); margin-bottom:8px;">📦 Deliver to: ${o.delivery_address}</div>` : ''}
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-top:8px; border-top:1px dashed var(--slate-200);">
+            <div style="font-size:0.84rem;">
+              <strong>Total: ${fmtINR(o.total_amount)}</strong>
+              <span class="badge ${isPaid ? 'badge-green' : 'badge-amber'}" style="margin-left:6px;">${o.payment_method || 'COD'} • ${String(o.payment_status || 'pending').replace(/_/g, ' ').toUpperCase()}</span>
+              ${o.payment_ref ? `<span style="font-size:0.74rem; color:var(--slate-500); margin-left:6px;">Ref: ${o.payment_ref}</span>` : ''}
+            </div>
+            ${o.delivery_otp && o.status !== 'cancelled' && o.status !== 'delivered' ? `<div style="background:var(--green-50); border:1px dashed var(--green-600); padding:4px 10px; border-radius:8px; font-size:0.82rem; font-weight:800; color:var(--green-800);">🔐 Delivery OTP: ${o.delivery_otp}</div>` : ''}
+          </div>
+        </div>`;
+      }).join('');
+    };
+
+    document.querySelectorAll('#order-filter-tabs button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentFilter = btn.dataset.filter;
+        document.querySelectorAll('#order-filter-tabs button').forEach((b) => {
+          b.className = b.dataset.filter === currentFilter ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+        });
+        renderOrdersList();
+      });
+    });
+    document.getElementById('order-history-search')?.addEventListener('input', renderOrdersList);
+    renderOrdersList();
   } else if (tab === 'tracking') {
     const steps = ['placed', 'preparing', 'out_for_delivery', 'delivered'];
-    body.innerHTML = `<h2 style="margin-bottom:14px;">Order Tracking</h2>` + (d.orders.length === 0 ? '<p>No active orders to track.</p>' : d.orders.slice(0, 5).map((o) => {
+    body.innerHTML = `<h2 style="margin-bottom:14px;">Order Tracking</h2>` + (d.orders.length === 0 ? '<p>No active orders to track.</p>' : d.orders.slice(0, 8).map((o) => {
       const idx = steps.indexOf(o.status);
       const canCancel = o.status === 'placed' || o.status === 'preparing';
       return `
@@ -385,11 +477,52 @@ window.switchAccTab = (tab) => {
       `;
     }).join(''));
   } else if (tab === 'payments') {
-    body.innerHTML = `<h2 style="margin-bottom:14px;">Payment History</h2>` + (d.orders.length === 0 ? '<p>No payment records yet.</p>' : `
-      <table><thead><tr><th>Order</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>
-        ${d.orders.map((o) => `<tr><td>${o.order_number}</td><td>${o.payment_method || 'COD'}</td><td><strong>${fmtINR(o.total_amount)}</strong></td><td>${o.payment_status || 'paid'}</td><td>${o.created_at}</td></tr>`).join('')}
-      </tbody></table>
-    `);
+    const orders = d.orders || [];
+    const txByOrder = new Map((d.payment_transactions || []).map((t) => [t.order_number, t]));
+    const totalSpent = orders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + Number(o.total_amount || 0), 0);
+    const paidCount = orders.filter((o) => ['paid', 'bank_verified'].includes(String(o.payment_status || '').toLowerCase())).length;
+    const codCount = orders.filter((o) => String(o.payment_method || '').toLowerCase().includes('cash')).length;
+
+    body.innerHTML = `
+      <h2 style="margin-bottom:14px;">Payment History (${orders.length})</h2>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin-bottom:16px;">
+        <div style="background:var(--green-50); border:1px solid var(--green-200); border-radius:10px; padding:10px 12px;">
+          <div style="font-size:0.75rem; color:var(--slate-600);">Total Spent</div>
+          <div style="font-size:1.15rem; font-weight:800; color:var(--green-800);">${fmtINR(totalSpent)}</div>
+        </div>
+        <div style="background:var(--slate-50); border:1px solid var(--slate-200); border-radius:10px; padding:10px 12px;">
+          <div style="font-size:0.75rem; color:var(--slate-600);">Verified Paid</div>
+          <div style="font-size:1.15rem; font-weight:800;">${paidCount}</div>
+        </div>
+        <div style="background:var(--slate-50); border:1px solid var(--slate-200); border-radius:10px; padding:10px 12px;">
+          <div style="font-size:0.75rem; color:var(--slate-600);">Cash on Delivery</div>
+          <div style="font-size:1.15rem; font-weight:800;">${codCount}</div>
+        </div>
+      </div>
+      ${orders.length === 0 ? '<p>No payment records yet.</p>' : `
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Order ID</th><th>Reference / Txn</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead>
+            <tbody>
+              ${orders.map((o) => {
+                const tx = txByOrder.get(o.order_number);
+                const ref = (tx && (tx.gateway_payment_id || tx.payment_ref)) || o.payment_ref || '-';
+                const isPaid = ['paid', 'bank_verified'].includes(String(o.payment_status || '').toLowerCase());
+                return `
+                  <tr>
+                    <td><strong>${o.order_number}</strong></td>
+                    <td style="font-size:0.78rem; color:var(--slate-600);">${ref}${tx && tx.vpa ? `<div>${tx.vpa}</div>` : ''}</td>
+                    <td>${o.payment_method || 'COD'}</td>
+                    <td><strong>${fmtINR(o.total_amount)}</strong></td>
+                    <td><span class="badge ${o.status === 'cancelled' ? 'badge-red' : isPaid ? 'badge-green' : 'badge-amber'}">${String(o.payment_status || 'pending').replace(/_/g, ' ').toUpperCase()}</span></td>
+                    <td style="font-size:0.78rem;">${o.created_at || '-'}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    `;
   } else if (tab === 'saved') {
     body.innerHTML = `<h2 style="margin-bottom:14px;">Saved Products</h2>` + (d.saved_products.length === 0 ? '<p>No saved products yet.</p>' : `
       <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px;">

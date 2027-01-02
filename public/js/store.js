@@ -637,6 +637,7 @@ async function openCheckoutModal() {
 
   loginGate.style.display = 'none';
   form.style.display = 'flex';
+  state.customerEmail = (loggedInCustomer.email || '').toLowerCase();
   if (!document.getElementById('cust-name').value) {
     document.getElementById('cust-name').value = loggedInCustomer.full_name || '';
   }
@@ -677,19 +678,30 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   function showOrderConfirmation(order, methodLabel) {
     try {
       const saved = JSON.parse(localStorage.getItem('aks_my_orders') || '[]');
+      const addrSnap = getStructuredCheckoutAddress();
       const entry = {
         order_number: order.order_number,
+        customer_email: state.customerEmail || order.customer_email || null,
+        customer_name: document.getElementById('cust-name')?.value.trim() || order.customer_name || '',
+        customer_phone: document.getElementById('cust-phone')?.value.trim() || order.customer_phone || '',
+        delivery_location: order.delivery_location || addrSnap.delivery_location,
+        delivery_address: order.delivery_address || addrSnap.delivery_address,
         delivery_otp: order.delivery_otp || '',
+        subtotal: order.subtotal ?? order.total_amount,
+        packing_fee: order.packing_fee ?? 0,
+        cod_fee: order.cod_fee ?? 0,
+        delivery_fee: order.delivery_fee ?? 0,
         total_amount: order.total_amount,
         payment_method: methodLabel,
         payment_status: order.payment_status || 'placed',
+        payment_ref: order.payment_ref || null,
         status: order.status || 'placed',
-        items: order.items || state.cart.map((c) => ({ product_name: c.name, quantity: c.quantity })),
-        created_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+        items: order.items || state.cart.map((c) => ({ product_id: c.product_id, product_name: c.name, unit_price: c.selling_price, quantity: c.quantity, line_total: c.selling_price * c.quantity })),
+        created_at: order.created_at || new Date().toISOString().slice(0, 19).replace('T', ' '),
       };
       if (!saved.some((x) => x.order_number === entry.order_number)) {
         saved.unshift(entry);
-        localStorage.setItem('aks_my_orders', JSON.stringify(saved.slice(0, 50)));
+        localStorage.setItem('aks_my_orders', JSON.stringify(saved.slice(0, 100)));
       }
     } catch (_) {}
     state.cart = [];
