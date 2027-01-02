@@ -1,16 +1,49 @@
-const path = require('path');
-const { restoreDbFromCloud, isCloudSyncEnabled } = require('../src/services/cloudSync');
+const { restoreDbFromCloud, backupDbToCloudNow, isCloudSyncEnabled } = require('../src/services/cloudSync');
+const { dbPath, reopenDb, isDbDirty, clearDbDirty } = require('../src/db/schema');
+const { seedDatabase } = require('../src/db/seed');
 const app = require('../src/server');
 
 let cloudRestored = false;
-const dbPath = process.env.VERCEL
-  ? '/tmp/aks-minimart-data/aks_minimart.db'
-  : path.join(__dirname, '../data/aks_minimart.db');
 
 module.exports = async (req, res) => {
   if (!cloudRestored && isCloudSyncEnabled()) {
     cloudRestored = true;
-    await restoreDbFromCloud(dbPath).catch(() => {});
+    const restored = await restoreDbFromCloud(dbPath).catch(() => false);
+    if (restored) {
+      reopenDb(true);
+      seedDatabase();
+      clearDbDirty();
+    }
   }
+
+  if (isCloudSyncEnabled()) {
+    let flushed = false;
+    const flushCloud = async () => {
+      if (flushed) return;
+      flushed = true;
+      if (isDbDirty()) {
+        clearDbDirty();
+        await backupDbToCloudNow(dbPath).catch(() => {});
+      }
+    };
+
+    const origJson = res.json.bind(res);
+    const origSend = res.send.bind(res);
+    const origRedirect = res.redirect.bind(res);
+
+    res.json = (body) => {
+      flushCloud().then(() => origJson(body)).catch(() => origJson(body));
+      return res;
+    };
+    res.send = (body) => {
+      flushCloud().then(() => origSend(body)).catch(() => origSend(body));
+      return res;
+    };
+    res.redirect = (...args) => {
+      flushCloud().then(() => origRedirect(...args)).catch(() => origRedirect(...args));
+      return res;
+    };
+  }
+
   return app(req, res);
 };

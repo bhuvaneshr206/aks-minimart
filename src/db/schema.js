@@ -10,15 +10,16 @@ if (!fs.existsSync(dataDir)) {
 }
 
 const dbPath = path.join(dataDir, 'aks_minimart.db');
-const rawDb = new DatabaseSync(dbPath);
+let rawDb = new DatabaseSync(dbPath);
+let dbDirty = false;
 
-// Enable foreign keys and WAL mode for concurrency
-rawDb.exec('PRAGMA foreign_keys = ON;');
-try {
-  rawDb.exec('PRAGMA journal_mode = WAL;');
-} catch (_) {}
-
-const { scheduleCloudBackup } = require('../services/cloudSync');
+function applyPragmas(conn) {
+  conn.exec('PRAGMA foreign_keys = ON;');
+  try {
+    conn.exec(process.env.VERCEL ? 'PRAGMA journal_mode = DELETE;' : 'PRAGMA journal_mode = WAL;');
+  } catch (_) {}
+}
+applyPragmas(rawDb);
 
 function normalizeParams(args) {
   return args.map((v) => (v === undefined ? null : v));
@@ -44,7 +45,7 @@ const db = {
       run(...args) {
         const res = stmt.run(...normalizeParams(args));
         if (isWrite && res.changes > 0) {
-          scheduleCloudBackup(dbPath);
+          dbDirty = true;
         }
         return {
           lastInsertRowid: Number(res.lastInsertRowid),
@@ -669,4 +670,25 @@ function initSchema() {
   safeAddColumn('delivery_zones', "supported_pincodes TEXT DEFAULT ''");
 }
 
-module.exports = { db, initSchema };
+function reopenDb(clearWal = false) {
+  try { rawDb.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch (_) {}
+  try { rawDb.close(); } catch (_) {}
+  if (clearWal) {
+    for (const suffix of ['-wal', '-shm']) {
+      try { if (fs.existsSync(dbPath + suffix)) fs.unlinkSync(dbPath + suffix); } catch (_) {}
+    }
+  }
+  rawDb = new DatabaseSync(dbPath);
+  applyPragmas(rawDb);
+  initSchema();
+  dbDirty = false;
+}
+
+module.exports = {
+  db,
+  dbPath,
+  initSchema,
+  reopenDb,
+  isDbDirty: () => dbDirty,
+  clearDbDirty: () => { dbDirty = false; },
+};
