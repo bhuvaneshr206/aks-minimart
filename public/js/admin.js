@@ -1040,15 +1040,11 @@ function renderProductForm({ mode, productId, barcode, data_source, field_source
 
         <!-- Pricing Information (₹) -->
         <div>
-          <h4 style="font-size:0.9rem; font-weight:700; margin-bottom:10px; color:var(--green-800);">3. Pricing &amp; Gross Profit (₹)</h4>
+          <h4 style="font-size:0.9rem; font-weight:700; margin-bottom:10px; color:var(--green-800);">3. Product Pricing (₹)</h4>
           <div class="form-grid">
             <div class="form-field">
-              <label>Purchase Price (₹) *</label>
-              <input type="number" step="0.01" min="0" id="pf-purchase-price" value="${product.purchase_price ?? ''}" required oninput="recalcProfit()" />
-            </div>
-            <div class="form-field">
-              <label>Selling Price (₹) *</label>
-              <input type="number" step="0.01" min="0" id="pf-selling-price" value="${product.selling_price ?? ''}" required oninput="recalcProfit()" />
+              <label>Product Price (₹) *</label>
+              <input type="number" step="0.01" min="0" id="pf-selling-price" value="${product.selling_price ?? ''}" required />
             </div>
             <div class="form-field">
               <label>MRP (₹)</label>
@@ -1058,10 +1054,6 @@ function renderProductForm({ mode, productId, barcode, data_source, field_source
               <label>GST / Tax (%)</label>
               <input type="number" step="0.1" min="0" id="pf-tax" value="${product.tax_rate ?? 0}" />
             </div>
-          </div>
-          <div id="pf-profit-box" style="margin-top:8px; padding:10px 12px; background:var(--green-50); border:1px solid var(--green-100); border-radius:8px; font-size:0.86rem;">
-            Gross Profit per Unit: <strong id="pf-profit-unit">₹0.00</strong> • Gross Margin: <strong id="pf-profit-pct">0%</strong>
-            <span style="color:var(--slate-500); font-size:0.76rem; margin-left:6px;">(Gross profit before operating expenses)</span>
           </div>
         </div>
 
@@ -1187,7 +1179,7 @@ window.submitProductForm = async (mode, productId, status) => {
     packaging_type: document.getElementById('pf-packaging').value.trim(),
     description: document.getElementById('pf-description').value.trim(),
     ingredients: document.getElementById('pf-ingredients').value.trim(),
-    purchase_price: document.getElementById('pf-purchase-price').value || 0,
+    purchase_price: 0,
     selling_price: document.getElementById('pf-selling-price').value || 0,
     mrp: document.getElementById('pf-mrp').value || null,
     tax_rate: document.getElementById('pf-tax').value || 0,
@@ -1585,8 +1577,7 @@ async function renderProductsSection() {
             </div>
           </div>
           <div class="form-grid">
-            <div class="form-field"><label>Purchase / Cost Price (₹)</label><input type="number" id="qp-cost" min="0" step="0.01" value="0" /></div>
-            <div class="form-field"><label>Selling Price (₹) *</label><input type="number" id="qp-price" min="1" step="0.01" required placeholder="120" /></div>
+            <div class="form-field"><label>Product Price (₹) *</label><input type="number" id="qp-price" min="1" step="0.01" required placeholder="120" /></div>
             <div class="form-field"><label>MRP (₹)</label><input type="number" id="qp-mrp" min="0" step="0.01" placeholder="150" /></div>
             <div class="form-field"><label>Initial Stock *</label><input type="number" id="qp-stock" min="0" value="50" required /></div>
           </div>
@@ -1712,7 +1703,7 @@ async function submitQuickProduct(status) {
       body: JSON.stringify({
         name: document.getElementById('qp-name').value.trim(),
         category_id: Number(document.getElementById('qp-cat').value),
-        purchase_price: Number(document.getElementById('qp-cost').value || 0),
+        purchase_price: 0,
         selling_price: Number(document.getElementById('qp-price').value),
         mrp: document.getElementById('qp-mrp').value ? Number(document.getElementById('qp-mrp').value) : null,
         initial_stock: Number(document.getElementById('qp-stock').value || 0),
