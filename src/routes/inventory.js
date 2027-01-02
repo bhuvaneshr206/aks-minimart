@@ -294,6 +294,7 @@ router.get('/categories', requirePermission('products:view'), (req, res) => {
   if (categories.length === 0) {
     const defaults = [
       ['Mini Mart', 'mini-mart', 'Everyday groceries & essentials', '/images/cat-minimart.png', 2],
+      ['Chicken Centre', 'chicken-centre', 'Fresh chicken, biryani & sides', '/images/cat-chicken.png', 3],
       ['Dairy Products', 'dairy-products', 'Fresh milk, curd & butter', '/images/cat-dairy.png', 5],
       ['Snacks & Drinks', 'snacks-drinks', 'Biscuits, chips & beverages', '/images/cat-snacks.png', 6],
     ];
