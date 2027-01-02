@@ -574,29 +574,10 @@ window.handlePaymentMethodChange = async () => {
       qrBox.style.display = 'block';
       document.getElementById('upi-qr-title').textContent = `Pay Exact Amount ${fmtINR(total)} via UPI`;
       document.getElementById('upi-id-text').innerHTML = gatewayConfigured
-        ? 'Supports Google Pay, PhonePe, Paytm &amp; any UPI app. Order confirms automatically after server-side payment verification.'
+        ? 'Supports Google Pay, PhonePe, Paytm &amp; any UPI app. Order ID is generated only after payment is verified.'
         : 'UPI Gateway keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server yet.';
     }
     if (placeBtn) placeBtn.textContent = `Pay ${fmtINR(total)} via UPI →`;
-  } else if (method === 'Direct UPI QR') {
-    const ps = storePaymentSettings || {};
-    const upiUri = ps.upi_id
-      ? `upi://pay?pa=${encodeURIComponent(ps.upi_id)}&pn=${encodeURIComponent(ps.merchant_name || 'AKS MiniMart')}&am=${total}&cu=INR`
-      : '';
-    if (qrBox) {
-      qrBox.style.display = 'block';
-      document.getElementById('upi-qr-title').textContent = `Pay Exact Amount ${fmtINR(total)} via Direct UPI`;
-      document.getElementById('upi-id-text').innerHTML = `
-        ${ps.qr_image_url ? `<img src="${ps.qr_image_url}" alt="UPI QR Code" style="max-width:210px; max-height:210px; margin:8px auto; display:block; border-radius:10px; border:1px solid var(--slate-200); background:#fff; padding:6px;" />` : ''}
-        ${ps.upi_id ? `<div style="margin-top:4px;"><strong>UPI ID:</strong> <code>${ps.upi_id}</code> ${ps.bank_name ? `(${ps.bank_name})` : ''}</div>` : ''}
-        ${upiUri ? `<div style="margin-top:8px;"><a href="${upiUri}" class="btn btn-outline-green btn-sm">📱 Open GPay / PhonePe / Paytm (${fmtINR(total)})</a></div>` : ''}
-        <div style="margin-top:10px; text-align:left;">
-          <label style="display:block; font-size:0.78rem; font-weight:600; margin-bottom:4px;">UPI Transaction ID / UTR (Optional)</label>
-          <input type="text" id="upi-utr-input" placeholder="e.g. 401234567890" style="width:100%; padding:7px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
-        </div>
-      `;
-    }
-    if (placeBtn) placeBtn.textContent = `I Have Paid ${fmtINR(total)} — Place Order`;
   } else {
     if (qrBox) qrBox.style.display = 'none';
     if (placeBtn) placeBtn.textContent = `Place Order (${fmtINR(total)} COD)`;
@@ -618,12 +599,7 @@ async function loadCheckoutPaymentOptions() {
     gatewayConfigured = Boolean(data.gateway_configured);
     const opts = [];
     if (ps.enable_gpay_qr || ps.enable_phonepe_qr || ps.enable_other_upi) {
-      if (gatewayConfigured) {
-        opts.push('<option value="UPI Gateway">UPI (Google Pay / PhonePe / Paytm — Auto-Verified)</option>');
-      }
-      if (ps.qr_image_url || ps.upi_id || !gatewayConfigured) {
-        opts.push('<option value="Direct UPI QR">Direct UPI QR Code (GPay / PhonePe / Paytm / Any App)</option>');
-      }
+      opts.push('<option value="UPI Gateway">UPI (Google Pay / PhonePe / Paytm — Auto-Verified)</option>');
     }
     if (ps.enable_cod) opts.push('<option value="Cash on Delivery">Cash on Delivery (COD)</option>');
     sel.innerHTML = opts.length ? opts.join('') : '<option value="">No payment method enabled by Admin</option>';

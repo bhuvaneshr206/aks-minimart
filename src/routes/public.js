@@ -589,25 +589,17 @@ router.post('/orders', authenticateCustomer, (req, res) => {
     return res.status(403).json({ error: 'Ordering is currently paused by the store admin. Please try again later.' });
   }
 
-  let finalPaymentMethod = 'Cash on Delivery';
-  let initialPaymentStatus = 'cod_pending';
-
-  if (payment_method === 'Direct UPI QR') {
-    const upiEnabled = paySettings && (paySettings.enable_gpay_qr || paySettings.enable_phonepe_qr || paySettings.enable_other_upi);
-    if (!upiEnabled) {
-      return res.status(400).json({ error: 'Direct UPI QR payment is currently disabled by Admin.' });
-    }
-    finalPaymentMethod = 'Direct UPI QR';
-    initialPaymentStatus = 'pending_verification';
-  } else if (payment_method === 'Cash on Delivery') {
-    if (paySettings && !paySettings.enable_cod) {
-      return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
-    }
-  } else {
+  if (payment_method !== 'Cash on Delivery') {
     return res.status(400).json({
-      error: 'UPI Gateway payments must be verified automatically through the UPI Payment Gateway before order confirmation.',
+      error: 'UPI payments must be completed and verified through the UPI Payment Gateway before an order can be placed.',
     });
   }
+  if (paySettings && !paySettings.enable_cod) {
+    return res.status(400).json({ error: 'Cash on Delivery is currently disabled by Admin.' });
+  }
+
+  const finalPaymentMethod = 'Cash on Delivery';
+  const initialPaymentStatus = 'cod_pending';
 
   const parsedLat = delivery_lat !== null && delivery_lat !== '' ? Number(delivery_lat) : null;
   const parsedLng = delivery_lng !== null && delivery_lng !== '' ? Number(delivery_lng) : null;
