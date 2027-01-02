@@ -308,7 +308,12 @@ async function enterAdminShell() {
     applyAdminBrand(brandData.brand);
   } catch (_) {}
 
-  navigateTo('dashboard');
+  const defaultSection = adminState.user.role === 'delivery_staff'
+    ? 'orders'
+    : adminState.user.role === 'inventory_manager'
+      ? 'scanner'
+      : 'dashboard';
+  navigateTo(defaultSection);
 }
 
 function applyAdminBrand(brand) {
