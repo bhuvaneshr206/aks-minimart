@@ -324,7 +324,7 @@ async function enterAdminShell() {
 }
 
 function connectAdminSSE() {
-  if (!window.EventSource || window._adminSse) return;
+  if (!window.EventSource || window._adminSse || location.hostname.endsWith('.vercel.app')) return;
   try {
     const es = new EventSource('/api/events');
     window._adminSse = es;
