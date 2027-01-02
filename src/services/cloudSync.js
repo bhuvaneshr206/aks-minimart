@@ -1,19 +1,25 @@
 const fs = require('fs');
 
+function getUpstashConfig() {
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+  return { url: url.replace(/\/+$/, ''), token };
+}
+
 function isCloudSyncEnabled() {
-  return Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
+  const { url, token } = getUpstashConfig();
+  return Boolean(url && token);
 }
 
 const CLOUD_KEY = 'aks_minimart_db_snapshot_v1';
-let syncTimer = null;
 let lastSyncAt = 0;
 
 async function restoreDbFromCloud(dbPath) {
-  if (!isCloudSyncEnabled()) return false;
+  const { url, token } = getUpstashConfig();
+  if (!url || !token) return false;
   try {
-    const url = `${process.env.UPSTASH_REDIS_REST_URL.replace(/\/+$/, '')}/get/${CLOUD_KEY}`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` },
+    const res = await fetch(`${url}/get/${CLOUD_KEY}`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) return false;
     const data = await res.json();
@@ -27,14 +33,14 @@ async function restoreDbFromCloud(dbPath) {
 }
 
 async function backupDbToCloudNow(dbPath) {
-  if (!isCloudSyncEnabled() || !fs.existsSync(dbPath)) return false;
+  const { url, token } = getUpstashConfig();
+  if (!url || !token || !fs.existsSync(dbPath)) return false;
   try {
     const b64 = fs.readFileSync(dbPath).toString('base64');
-    const url = `${process.env.UPSTASH_REDIS_REST_URL.replace(/\/+$/, '')}/set/${CLOUD_KEY}`;
-    const res = await fetch(url, {
+    const res = await fetch(`${url}/set/${CLOUD_KEY}`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(b64),
@@ -49,10 +55,8 @@ async function backupDbToCloudNow(dbPath) {
 
 function scheduleCloudBackup(dbPath) {
   if (!isCloudSyncEnabled()) return;
-  if (syncTimer) clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => {
-    backupDbToCloudNow(dbPath).catch(() => {});
-  }, 1200);
+  // Fire immediately (no setTimeout) so Vercel serverless does not freeze before syncing
+  backupDbToCloudNow(dbPath).catch(() => {});
 }
 
 module.exports = {
