@@ -53,18 +53,29 @@ const LOCK_KEY = `${CLOUD_KEY}:backup_lock`;
 
 async function acquireBackupLock(url, token) {
   const lockToken = require('crypto').randomUUID();
-  const res = await fetch(`${url}/set/${LOCK_KEY}?NX=true&EX=30`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'text/plain; charset=utf-8',
-    },
-    body: lockToken,
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) return null;
-  const data = await res.json().catch(() => null);
-  return data && data.result === 'OK' ? lockToken : null;
+  try {
+    // Use the Upstash REST command endpoint for SET NX EX, matching the
+    // command format used by releaseBackupLock below.
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['SET', LOCK_KEY, lockToken, 'NX', 'EX', '60']),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      console.warn('[Cloud Sync] Backup lock acquisition failed with HTTP status:', res.status);
+      return null;
+    }
+    const data = await res.json().catch(() => null);
+    if (data && data.result === 'OK') return lockToken;
+    return null;
+  } catch (err) {
+    console.warn('[Cloud Sync] Backup lock acquisition failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
+    return null;
+  }
 }
 
 async function releaseBackupLock(url, token, lockToken) {
