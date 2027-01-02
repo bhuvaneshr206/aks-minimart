@@ -54,8 +54,8 @@ async function restoreDbFromCloud(dbPath) {
   const { url, token } = getUpstashConfig();
   if (!url || !token) return false;
   try {
-    const res = await fetch(\`\${url}/get/\${CLOUD_KEY}\`, {
-      headers: { Authorization: \`Bearer \${token}\` },
+    const res = await fetch(`${url}/get/${CLOUD_KEY}`, {
+      headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
@@ -91,10 +91,10 @@ async function backupDbToCloudOnce(dbPath) {
 
     // Upstash REST SET expects the value as the raw request body. JSON.stringify
     // adds quote characters to the Redis value and makes a later SQLite restore fail.
-    const res = await fetch(\`\${url}/set/\${CLOUD_KEY}\`, {
+    const res = await fetch(`${url}/set/${CLOUD_KEY}`, {
       method: 'POST',
       headers: {
-        Authorization: \`Bearer \${token}\`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'text/plain; charset=utf-8',
       },
       body: payload,
@@ -112,8 +112,8 @@ async function backupDbToCloudOnce(dbPath) {
 
     // Read the value back and validate the decompressed SQLite header before
     // telling the admin panel that the save is safely stored in the cloud.
-    const verify = await fetch(\`\${url}/get/\${CLOUD_KEY}\`, {
-      headers: { Authorization: \`Bearer \${token}\` },
+    const verify = await fetch(`${url}/get/${CLOUD_KEY}`, {
+      headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(2500),
     });
     if (!verify.ok) {
