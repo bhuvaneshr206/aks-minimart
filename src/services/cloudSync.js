@@ -71,28 +71,25 @@ async function releaseBackupLock(url, token, lockToken) {
   if (!lockToken) return;
   const script = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end";
   try {
-    // Use Upstash's documented command-path form for EVAL. This atomically
-    // releases the lock only when this instance still owns it.
-    const commandUrl = [
-      url,
-      'eval',
-      encodeURIComponent(script),
-      '1',
-      encodeURIComponent(LOCK_KEY),
-      encodeURIComponent(lockToken),
-    ].join('/');
-    const res = await fetch(commandUrl, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(3000),
+    // Send EVAL as a JSON command array to the Upstash REST root endpoint.
+    // This avoids path-encoding differences for Lua scripts and Redis keys.
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['EVAL', script, 1, LOCK_KEY, lockToken]),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
       console.warn('[Cloud Sync] Backup lock release failed with HTTP status:', res.status);
       return;
     }
     const data = await res.json().catch(() => null);
-    if (!data || data.result !== 1) {
-      console.warn('[Cloud Sync] Backup lock release was not confirmed.');
+    const released = Number(data && data.result) === 1;
+    if (!released) {
+      console.warn('[Cloud Sync] Backup lock release was not confirmed; Redis result:', data && data.result);
     }
   } catch (err) {
     console.warn('[Cloud Sync] Backup lock release failed:', err && err.name === 'TimeoutError' ? 'request timed out' : (err.message || 'request error'));
