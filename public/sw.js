@@ -1,7 +1,8 @@
-const CACHE_NAME = 'aks-minimart-v5';
+const CACHE_NAME = 'aks-minimart-v6';
 const STATIC_ASSETS = [
   '/manifest.json',
-  '/js/mappls-engine.js?v=1',
+  '/images/icon-192.png',
+  '/images/icon-512.png',
 ];
 
 self.addEventListener('install', (event) => {
