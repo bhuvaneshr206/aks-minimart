@@ -1,9 +1,5 @@
-const CACHE_NAME = 'aks-minimart-v6';
-const STATIC_ASSETS = [
-  '/manifest.json',
-  '/images/icon-192.png',
-  '/images/icon-512.png',
-];
+const CACHE_NAME = 'aks-minimart-v7';
+const STATIC_ASSETS = [];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,7 +18,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
-  if (event.request.method !== 'GET' || url.includes('/api/')) {
+  if (event.request.method !== 'GET' || url.includes('/api/') || url.includes('/manifest.json')) {
     return;
   }
   if (!url.startsWith(self.location.origin)) {

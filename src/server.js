@@ -28,30 +28,46 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true }));
 
-// Serve custom Brand Logo as real image bytes so mobile PWA Install Shortcut always loads it
-app.get('/api/public/brand-logo', (req, res) => {
+// Serve custom Brand Logo as PNG bytes (192x192 or 512x512) so mobile PWA Install Shortcut always loads it
+app.get('/api/public/brand-logo', async (req, res) => {
   const { db } = require('./db/schema');
   const brand = db.prepare('SELECT logo_url FROM brand_settings WHERE id = 1').get() || {};
   const url = brand.logo_url || '';
+  const size = Number(req.query.size) === 512 ? 512 : 192;
   const match = url.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
   if (match) {
-    res.setHeader('Content-Type', match[1]);
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-    return res.send(Buffer.from(match[2], 'base64'));
+    try {
+      const rawBuf = Buffer.from(match[2], 'base64');
+      let sharpLib = null;
+      try { sharpLib = require('sharp'); } catch (_) {}
+      if (sharpLib) {
+        const pngBuf = await sharpLib(rawBuf)
+          .resize(size, size, { fit: 'contain', background: { r: 255, g: 255, b: 255, alpha: 1 } })
+          .png()
+          .toBuffer();
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        return res.send(pngBuf);
+      }
+      res.setHeader('Content-Type', match[1]);
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      return res.send(rawBuf);
+    } catch (_) {}
   }
-  return res.sendFile(path.join(__dirname, '../public/images/icon-192.png'));
+  return res.sendFile(path.join(__dirname, size === 512 ? '../public/images/icon-512.png' : '../public/images/icon-192.png'));
 });
 
 // Dynamic PWA manifest.json using Admin Brand & Logo Settings
 app.get('/manifest.json', (req, res) => {
   const { db } = require('./db/schema');
-  const brand = db.prepare('SELECT store_name, tagline, logo_url FROM brand_settings WHERE id = 1').get() || {};
+  const brand = db.prepare('SELECT store_name, tagline, logo_url, updated_at FROM brand_settings WHERE id = 1').get() || {};
   const storeName = brand.store_name || 'AKS MiniMart';
   const hasCustomLogo = Boolean(brand.logo_url && brand.logo_url.startsWith('data:image/'));
+  const ver = encodeURIComponent(brand.updated_at || '1');
   const icons = hasCustomLogo
     ? [
-        { src: '/api/public/brand-logo', sizes: '192x192', type: 'image/webp', purpose: 'any maskable' },
-        { src: '/api/public/brand-logo', sizes: '512x512', type: 'image/webp', purpose: 'any maskable' },
+        { src: `/api/public/brand-logo?size=192&v=${ver}`, sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
+        { src: `/api/public/brand-logo?size=512&v=${ver}`, sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
       ]
     : [
         { src: '/images/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any maskable' },
