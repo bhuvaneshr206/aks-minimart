@@ -18,6 +18,8 @@ try {
   rawDb.exec('PRAGMA journal_mode = WAL;');
 } catch (_) {}
 
+const { scheduleCloudBackup } = require('../services/cloudSync');
+
 function normalizeParams(args) {
   return args.map((v) => (v === undefined ? null : v));
 }
@@ -31,6 +33,7 @@ const db = {
   },
   prepare(sql) {
     const stmt = rawDb.prepare(sql);
+    const isWrite = /^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(sql);
     return {
       get(...args) {
         return stmt.get(...normalizeParams(args));
@@ -40,6 +43,9 @@ const db = {
       },
       run(...args) {
         const res = stmt.run(...normalizeParams(args));
+        if (isWrite && res.changes > 0) {
+          scheduleCloudBackup(dbPath);
+        }
         return {
           lastInsertRowid: Number(res.lastInsertRowid),
           changes: Number(res.changes),
@@ -82,7 +88,7 @@ function initSchema() {
       email_verified INTEGER NOT NULL DEFAULT 0,
       password_hash TEXT NOT NULL,
       full_name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('super_admin', 'inventory_manager', 'store_manager', 'staff')),
+      role TEXT NOT NULL CHECK(role IN ('super_admin', 'inventory_manager', 'store_manager', 'delivery_staff', 'staff')),
       permissions TEXT NOT NULL DEFAULT '[]',
       two_factor_enabled INTEGER NOT NULL DEFAULT 0,
       two_factor_method TEXT DEFAULT 'email_otp',

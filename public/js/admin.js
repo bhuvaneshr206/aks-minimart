@@ -54,7 +54,8 @@ function can(perm) {
   if (adminState.user.role === 'super_admin') return true;
   const roleMap = {
     inventory_manager: ['scanner:use', 'products:view', 'products:create', 'products:edit_stock', 'products:view_cost', 'inventory:manage', 'suppliers:manage', 'dashboard:view'],
-    store_manager: ['scanner:use', 'products:view', 'products:create', 'products:publish', 'products:edit_price', 'products:view_cost', 'orders:manage', 'dashboard:view'],
+    store_manager: ['scanner:use', 'products:view', 'products:create', 'products:publish', 'products:edit_price', 'products:view_cost', 'orders:manage', 'orders:view', 'dashboard:view'],
+    delivery_staff: ['orders:view', 'orders:manage', 'dashboard:view'],
     staff: ['products:view', 'orders:view', 'dashboard:view'],
   };
   const perms = new Set([...(roleMap[adminState.user.role] || []), ...(adminState.user.permissions || [])]);
@@ -273,6 +274,27 @@ async function enterAdminShell() {
   document.getElementById('admin-role-badge').textContent = adminState.user.role.replace('_', ' ').toUpperCase();
   const staffBtn = document.getElementById('nav-staff-btn');
   if (staffBtn) staffBtn.style.display = adminState.user.role === 'super_admin' ? 'flex' : 'none';
+
+  const sectionPerms = {
+    dashboard: 'dashboard:view',
+    scanner: 'scanner:use',
+    products: 'products:view',
+    inventory: 'inventory:manage',
+    suppliers: 'suppliers:manage',
+    orders: 'orders:view',
+    customers: 'super_admin_only',
+    support: 'super_admin_only',
+    coupons: 'super_admin_only',
+    brand: 'super_admin_only',
+    payments: 'super_admin_only',
+    staff: 'super_admin_only',
+    audit: 'super_admin_only',
+  };
+  document.querySelectorAll('#sidebar-nav .sidebar-link[data-section]').forEach((btn) => {
+    const reqPerm = sectionPerms[btn.dataset.section];
+    const allowed = adminState.user.role === 'super_admin' || (reqPerm && reqPerm !== 'super_admin_only' && can(reqPerm));
+    btn.style.display = allowed ? 'flex' : 'none';
+  });
 
   try {
     const [catData, supData, brandData] = await Promise.all([
@@ -2432,8 +2454,9 @@ async function renderStaffSection() {
           <div class="form-field"><label>Role *</label>
             <select id="st-role">
               <option value="inventory_manager">Inventory Manager (Scan, Add Products, Stock, Suppliers)</option>
-              <option value="store_manager">Store Manager (Approve & Publish, Prices, Orders)</option>
-              <option value="staff">Staff (View Products & Orders)</option>
+              <option value="store_manager">Store Manager (Approve &amp; Publish, Prices, Orders)</option>
+              <option value="delivery_staff">Delivery Staff (Orders &amp; Delivery OTP)</option>
+              <option value="staff">Staff (View Products &amp; Orders)</option>
             </select>
           </div>
           <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem;">

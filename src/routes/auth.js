@@ -438,8 +438,8 @@ router.post('/admin/users', authenticateAdmin, (req, res) => {
   if (!username || !/^[a-zA-Z0-9_.-]{4,32}$/.test(String(username).trim())) {
     return res.status(400).json({ error: 'Username must be 4–32 characters.' });
   }
-  if (!['inventory_manager', 'store_manager', 'staff'].includes(role)) {
-    return res.status(400).json({ error: 'Invalid staff role. Allowed: inventory_manager, store_manager, staff.' });
+  if (!['inventory_manager', 'store_manager', 'delivery_staff', 'staff'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid staff role. Allowed: inventory_manager, store_manager, delivery_staff, staff.' });
   }
   const pwCheck = validateStrongPassword(password);
   if (!pwCheck.valid) return res.status(400).json({ error: pwCheck.error });
@@ -488,7 +488,7 @@ router.patch('/admin/users/:id', authenticateAdmin, (req, res) => {
         updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `).run(
-    role && ['inventory_manager', 'store_manager', 'staff', 'super_admin'].includes(role) ? role : null,
+    role && ['inventory_manager', 'store_manager', 'delivery_staff', 'staff', 'super_admin'].includes(role) ? role : null,
     Array.isArray(permissions) ? JSON.stringify(permissions) : null,
     is_active !== undefined ? (is_active ? 1 : 0) : null,
     two_factor_enabled !== undefined ? (two_factor_enabled ? 1 : 0) : null,
