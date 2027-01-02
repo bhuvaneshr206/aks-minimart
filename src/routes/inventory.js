@@ -487,7 +487,7 @@ router.get('/customers', requirePermission('dashboard:view'), (req, res) => {
            COUNT(o.id) as order_count,
            COALESCE(SUM(CASE WHEN o.status != 'cancelled' THEN o.total_amount ELSE 0 END), 0) as total_spent
     FROM customers c
-    LEFT JOIN orders o ON o.customer_id = c.id
+    LEFT JOIN orders o ON (o.customer_id = c.id OR (o.customer_email IS NOT NULL AND LOWER(o.customer_email) = LOWER(c.normalized_email)))
     WHERE c.deleted_at IS NULL
     GROUP BY c.id
     ORDER BY c.created_at DESC
