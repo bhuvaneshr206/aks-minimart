@@ -474,6 +474,7 @@ router.put('/brand-settings', requirePermission('dashboard:view'), async (req, r
   if (!['super_admin', 'store_manager'].includes(req.admin.role)) {
     return res.status(403).json({ error: 'Only Super Admin or Store Manager can update Brand Settings.' });
   }
+
   const {
     store_name = 'AKS MiniMart',
     tagline = '10–20 Min Fresh Delivery',
@@ -484,6 +485,14 @@ router.put('/brand-settings', requirePermission('dashboard:view'), async (req, r
     delivery_eta_text = 'Delivered in 15–20 mins',
   } = req.body || {};
 
+  const normalizedLogo = String(logo_url || '').trim();
+  if (normalizedLogo && !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(normalizedLogo) && !/^https:\/\//i.test(normalizedLogo)) {
+    return res.status(400).json({ error: 'Logo must be a valid uploaded image or HTTPS image URL.' });
+  }
+  if (normalizedLogo.length > 7 * 1024 * 1024) {
+    return res.status(413).json({ error: 'Logo is too large after compression. Please choose a smaller image.' });
+  }
+
   db.prepare(`
     UPDATE brand_settings
     SET store_name = ?, tagline = ?, logo_url = ?, support_phone = ?, support_email = ?, support_hours = ?, delivery_eta_text = ?,
@@ -492,19 +501,33 @@ router.put('/brand-settings', requirePermission('dashboard:view'), async (req, r
   `).run(
     String(store_name || 'AKS MiniMart').trim(),
     String(tagline || '').trim(),
-    String(logo_url || '').trim(),
+    normalizedLogo,
     String(support_phone || '').trim(),
     String(support_email || '').trim(),
     String(support_hours || '').trim(),
     String(delivery_eta_text || '').trim(),
     req.admin.id
   );
-  const { flushCloudBackup } = require('../db/schema');
-  await flushCloudBackup().catch(() => {});
 
-  logAudit(req.admin, 'update_brand_settings', 'brand_settings', 1, null, { store_name, logo_url, support_phone }, req);
+  const saved = db.prepare('SELECT * FROM brand_settings WHERE id = 1').get();
+  if (!saved || saved.logo_url !== normalizedLogo) {
+    return res.status(500).json({ error: 'Logo could not be verified after saving. Please retry.' });
+  }
+
+  try {
+    const { flushCloudBackup, isCloudSyncEnabled } = require('../db/schema');
+    const backupOk = await flushCloudBackup();
+    if (process.env.VERCEL && (!isCloudSyncEnabled || !isCloudSyncEnabled() || !backupOk)) {
+      return res.status(503).json({ error: 'Logo was saved temporarily but cloud backup could not be confirmed. Please retry; it is not yet safe to rely on this save.' });
+    }
+  } catch (err) {
+    console.error('Brand settings cloud backup failed:', err.message);
+    return res.status(503).json({ error: 'Logo was saved temporarily but cloud backup failed. Please retry after checking cloud database connectivity.' });
+  }
+
+  logAudit(req.admin, 'update_brand_settings', 'brand_settings', 1, null, { store_name, logo_url: normalizedLogo ? '[image saved]' : '', support_phone }, req);
   broadcastEvent('catalog_refresh', { brand_updated: true });
-  res.json({ ok: true, brand: db.prepare('SELECT * FROM brand_settings WHERE id = 1').get() });
+  return res.json({ ok: true, brand: saved, persisted: true });
 });
 
 // Customers CRM (never exposes password hashes)
