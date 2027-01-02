@@ -157,7 +157,7 @@ router.get('/:id', requirePermission('products:view'), (req, res) => {
 });
 
 // Create & optionally publish product from barcode scanner or form
-router.post('/', requirePermission('products:create'), (req, res) => {
+router.post('/', requirePermission('products:create'), async (req, res) => {
   const body = req.body || {};
   const targetStatus = body.status || 'draft';
 
@@ -283,6 +283,8 @@ router.post('/', requirePermission('products:create'), (req, res) => {
     if (targetStatus === 'active') {
       broadcastEvent('product_updated', { product_id: productId, action: 'published' });
     }
+    const { flushCloudBackup } = require('../db/schema');
+    await flushCloudBackup().catch(() => {});
     res.status(201).json({ id: productId, status: targetStatus });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -433,7 +435,7 @@ router.patch('/:id/toggle-kg', requirePermission('products:publish'), (req, res)
   res.json({ ok: true, allow_kg_selection: Boolean(next) });
 });
 
-router.delete('/:id', requirePermission('products:publish'), (req, res) => {
+router.delete('/:id', requirePermission('products:publish'), async (req, res) => {
   const existing = db.prepare('SELECT id, name FROM products WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Product not found.' });
 
@@ -448,6 +450,8 @@ router.delete('/:id', requirePermission('products:publish'), (req, res) => {
   });
   tx();
 
+  const { flushCloudBackup } = require('../db/schema');
+  await flushCloudBackup().catch(() => {});
   logAudit(req.admin, 'delete_product', 'product', existing.id, { name: existing.name }, null, req);
   broadcastEvent('product_updated', { product_id: existing.id, deleted: true });
   res.json({ ok: true });
