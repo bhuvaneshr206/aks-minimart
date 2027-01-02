@@ -1534,9 +1534,12 @@ async function renderProductsSection() {
         </div>
       </div>
 
-      <!-- Quick Add Product Card (No Barcode Required) -->
+      <!-- Quick Add Product Card -->
       <div class="panel">
-        <h3 class="panel-title" style="margin-bottom:8px;">➕ Quick Add Product (No Barcode Needed)</h3>
+        <div class="panel-header" style="margin-bottom:8px;">
+          <h3 class="panel-title" style="margin:0;">➕ Add Product</h3>
+          <button type="button" class="btn btn-primary btn-sm" onclick="navigateTo('scanner')">📷 Scan Barcode</button>
+        </div>
         <form id="quick-add-product-form" style="display:flex; flex-direction:column; gap:10px;">
           <div class="form-grid">
             <div class="form-field"><label>Product Name *</label><input type="text" id="qp-name" required placeholder="e.g. Chicken Fried Rice" /></div>
