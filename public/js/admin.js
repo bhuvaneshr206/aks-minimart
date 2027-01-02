@@ -581,32 +581,58 @@ function buildDashboardHtml(data) {
 
 async function renderDashboard() {
   const el = document.getElementById('admin-content');
-  if (!adminState.dashboardCache) {
+  if (!el) return;
+
+  // Always show visible feedback: never leave the dashboard as a blank white page.
+  el.innerHTML = '<div class="panel"><p style="color:var(--slate-500);">Loading dashboard overview...</p></div>';
+
+  let cached = adminState.dashboardCache;
+  if (!cached) {
     try {
-      const cached = localStorage.getItem('aks_admin_dash_cache');
-      if (cached) adminState.dashboardCache = JSON.parse(cached);
-    } catch (_) {}
+      const raw = localStorage.getItem('aks_admin_dash_cache');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) cached = parsed;
+      }
+    } catch (_) {
+      try { localStorage.removeItem('aks_admin_dash_cache'); } catch (_) {}
+    }
   }
-  if (adminState.dashboardCache) {
-    el.innerHTML = buildDashboardHtml(adminState.dashboardCache);
-  } else {
-    el.innerHTML = '<div class="panel"><p style="color:var(--slate-500);">Loading dashboard overview...</p></div>';
+
+  if (cached && adminState.section === 'dashboard') {
+    try {
+      el.innerHTML = buildDashboardHtml(cached);
+    } catch (renderErr) {
+      console.error('Dashboard cached render failed:', renderErr);
+      el.innerHTML = '<div class="panel"><p style="color:var(--amber-600);">Saved dashboard data could not be displayed. Refreshing dashboard data...</p></div>';
+    }
   }
+
   try {
     const data = await api('/api/admin/dashboard');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('Dashboard API returned an unexpected response.');
+    }
     adminState.dashboardCache = data;
     try { localStorage.setItem('aks_admin_dash_cache', JSON.stringify(data)); } catch (_) {}
     if (adminState.section === 'dashboard') {
       el.innerHTML = buildDashboardHtml(data);
     }
   } catch (err) {
-    if (!adminState.dashboardCache) {
-      el.innerHTML = `
-        <div class="panel">
-          <p style="color:var(--red-600); margin-bottom:10px;">${err.message || 'Unable to load dashboard.'}</p>
-          <button type="button" class="btn btn-primary btn-sm" onclick="renderDashboard()">Retry</button>
-        </div>
-      `;
+    console.error('Dashboard load failed:', err);
+    if (adminState.section === 'dashboard') {
+      let detail = err && err.message ? err.message : 'Unable to load dashboard data.';
+      try {
+        el.innerHTML = `
+          <div class="panel">
+            <h3 class="panel-title">Dashboard could not load</h3>
+            <p style="color:var(--red-600); margin:10px 0;">${detail}</p>
+            <button type="button" class="btn btn-primary btn-sm" onclick="renderDashboard()">Retry</button>
+          </div>
+        `;
+      } catch (renderErr) {
+        el.textContent = 'Dashboard could not load. Please refresh this page and try again.';
+      }
     }
   }
 }
