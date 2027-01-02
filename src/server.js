@@ -51,7 +51,7 @@ app.get('/api/public/brand-logo', async (req, res) => {
           .png()
           .toBuffer();
         res.setHeader('Content-Type', 'image/png');
-        res.setHeader('Cache-Control', req.query.v ? 'public, max-age=3600' : 'no-cache, no-store, must-revalidate');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.send(pngBuf);
       }
       res.setHeader('Content-Type', match[1]);
