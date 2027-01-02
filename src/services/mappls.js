@@ -5,10 +5,9 @@ const geocodeMemoryCache = new Map();
 const GEOCODE_SEARCH_TTL_MS = 15 * 60 * 1000;
 const GEOCODE_REVERSE_TTL_MS = 30 * 60 * 1000;
 
-let oauthTokenCache = {
-  token: null,
-  expiresAt: 0,
-};
+function getStaticKey() {
+  return (process.env.MAPPLS_MAP_SDK_KEY || '').trim();
+}
 
 function getCachedGeocode(key) {
   const entry = geocodeMemoryCache.get(key);
@@ -29,56 +28,16 @@ function setCachedGeocode(key, value, ttlMs) {
 }
 
 function getMapplsPublicConfig() {
-  const sdkKey = (process.env.MAPPLS_MAP_SDK_KEY || '').trim();
+  const staticKey = getStaticKey();
   return {
     provider: 'mappls',
-    configured: Boolean(sdkKey),
-    map_sdk_key: sdkKey || null,
+    configured: Boolean(staticKey),
+    map_sdk_key: staticKey || null,
     default_center: [STORE_DEFAULT_LAT, STORE_DEFAULT_LNG],
-    message: sdkKey
+    message: staticKey
       ? 'Mappls Location System ready.'
-      : 'Mappls Map SDK key (MAPPLS_MAP_SDK_KEY) is not configured in environment variables.',
+      : 'Mappls Static Key (MAPPLS_MAP_SDK_KEY) is not configured in environment variables.',
   };
-}
-
-async function getMapplsAccessToken() {
-  const clientId = (process.env.MAPPLS_CLIENT_ID || '').trim();
-  const clientSecret = (process.env.MAPPLS_CLIENT_SECRET || '').trim();
-  if (!clientId || !clientSecret) return null;
-
-  if (oauthTokenCache.token && Date.now() < oauthTokenCache.expiresAt - 60000) {
-    return oauthTokenCache.token;
-  }
-
-  const body = new URLSearchParams({
-    grant_type: 'client_credentials',
-    client_id: clientId,
-    client_secret: clientSecret,
-  });
-
-  const res = await fetch('https://outpost.mappls.com/api/security/oauth/token', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded',
-      Accept: 'application/json',
-    },
-    body: body.toString(),
-    signal: AbortSignal.timeout(6000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Mappls OAuth failed (${res.status})`);
-  }
-  const data = await res.json();
-  if (!data.access_token) {
-    throw new Error('Mappls OAuth did not return an access_token');
-  }
-  const expiresInSec = Number(data.expires_in) || 3600;
-  oauthTokenCache = {
-    token: data.access_token,
-    expiresAt: Date.now() + expiresInSec * 1000,
-  };
-  return oauthTokenCache.token;
 }
 
 async function reverseGeocodeMappls(lat, lng) {
@@ -86,26 +45,15 @@ async function reverseGeocodeMappls(lat, lng) {
   const cached = getCachedGeocode(cacheKey);
   if (cached) return { ...cached, cached: true };
 
-  const restKey = (process.env.MAPPLS_REST_KEY || '').trim();
-  const token = restKey ? null : await getMapplsAccessToken().catch(() => null);
-
-  if (!restKey && !token) {
-    const err = new Error('Mappls REST credentials (MAPPLS_REST_KEY or MAPPLS_CLIENT_ID/SECRET) are not configured.');
+  const staticKey = getStaticKey();
+  if (!staticKey) {
+    const err = new Error('Mappls Static Key (MAPPLS_MAP_SDK_KEY) is not configured.');
     err.code = 'MAPPLS_NOT_CONFIGURED';
     throw err;
   }
 
-  let res;
-  if (restKey) {
-    const url = `https://apis.mappls.com/advancedmaps/v1/${encodeURIComponent(restKey)}/rev_geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
-    res = await fetch(url, { signal: AbortSignal.timeout(5500) });
-  } else {
-    const url = `https://apis.mappls.com/advancedmaps/v1/rev_geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
-    res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(5500),
-    });
-  }
+  const url = `https://apis.mappls.com/advancedmaps/v1/${encodeURIComponent(staticKey)}/rev_geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(5500) });
 
   if (!res.ok) {
     throw new Error(`Mappls reverse geocode failed (${res.status})`);
@@ -139,19 +87,16 @@ async function searchAddressMappls(query) {
   const cached = getCachedGeocode(cacheKey);
   if (cached) return { results: cached, cached: true };
 
-  const token = await getMapplsAccessToken().catch(() => null);
-  if (!token) {
-    const err = new Error('Mappls OAuth credentials (MAPPLS_CLIENT_ID and MAPPLS_CLIENT_SECRET) are not configured.');
+  const staticKey = getStaticKey();
+  if (!staticKey) {
+    const err = new Error('Mappls Static Key (MAPPLS_MAP_SDK_KEY) is not configured.');
     err.code = 'MAPPLS_NOT_CONFIGURED';
     throw err;
   }
 
-  const url = `https://atlas.mappls.com/api/places/search/json?query=${encodeURIComponent(q)}&location=${STORE_DEFAULT_LAT},${STORE_DEFAULT_LNG}&region=IND`;
+  const url = `https://atlas.mappls.com/api/places/search/json?query=${encodeURIComponent(q)}&location=${STORE_DEFAULT_LAT},${STORE_DEFAULT_LNG}&region=IND&access_token=${encodeURIComponent(staticKey)}`;
   const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/json',
-    },
+    headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(5500),
   });
 
