@@ -1071,7 +1071,7 @@ function renderProductForm({ mode, productId, barcode, data_source, field_source
           <h4 style="font-size:0.9rem; font-weight:700; margin-bottom:10px; color:var(--green-800);">2. Product Image Management</h4>
           <div id="pf-images-preview" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;"></div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-            <input type="file" id="pf-image-upload" accept="image/png,image/jpeg,image/webp" style="font-size:0.82rem;" />
+            <input type="file" id="pf-image-upload" accept="image/png,image/jpeg,image/webp,image/*" onchange="uploadProductImage()" style="font-size:0.82rem;" />
             <button type="button" class="btn btn-secondary btn-sm" onclick="uploadProductImage()">⬆️ Upload &amp; Compress Image</button>
           </div>
         </div>
@@ -1168,13 +1168,58 @@ window.removeFormImage = (idx) => {
   renderFormImages();
 };
 
+async function compressImageFile(file, maxDim = 600) {
+  if (!file || !file.type || !file.type.startsWith('image/')) return file;
+  try {
+    const imgUrl = URL.createObjectURL(file);
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = imgUrl;
+    });
+    URL.revokeObjectURL(imgUrl);
+
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      if (width >= height) {
+        height = Math.round((height * maxDim) / width);
+        width = maxDim;
+      } else {
+        width = Math.round((width * maxDim) / height);
+        height = maxDim;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const blob = await new Promise((resolve) => {
+      canvas.toBlob((b) => {
+        if (b && b.size > 0) return resolve(b);
+        canvas.toBlob((jb) => resolve(jb), 'image/jpeg', 0.82);
+      }, 'image/webp', 0.82);
+    });
+    if (!blob) return file;
+    const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+    const baseName = (file.name || 'image').replace(/\.[^.]+$/, '');
+    return new File([blob], `${baseName}.${ext}`, { type: blob.type });
+  } catch {
+    return file;
+  }
+}
+
 window.uploadProductImage = async () => {
   const fileInput = document.getElementById('pf-image-upload');
   if (!fileInput.files || !fileInput.files[0]) {
     return showToast('Choose an image file first.', 'warning');
   }
+  const compressed = await compressImageFile(fileInput.files[0], 600);
   const fd = new FormData();
-  fd.append('image', fileInput.files[0]);
+  fd.append('image', compressed);
   try {
     const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
     adminState.formImages.push({ image_url: data.image_url, is_primary: adminState.formImages.length === 0 ? 1 : 0 });
@@ -1577,9 +1622,10 @@ async function renderProductsSection() {
           <div class="form-field">
             <label>Category Image (Optional upload or URL)</label>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <img id="nc-img-preview" src="/images/cat-chicken.png" alt="Preview" style="width:36px; height:36px; object-fit:contain; border-radius:6px; border:1px solid var(--slate-200); background:#fff;" />
               <input type="text" id="nc-img" value="/images/cat-chicken.png" placeholder="/images/cat-minimart.png" style="flex:1;" />
-              <input type="file" id="nc-img-file" accept="image/*" style="font-size:0.78rem;" />
-              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img')">Upload</button>
+              <input type="file" id="nc-img-file" accept="image/*" onchange="uploadQuickImage('nc-img-file','nc-img','nc-img-preview')" style="font-size:0.78rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('nc-img-file','nc-img','nc-img-preview')">Upload</button>
             </div>
           </div>
           <button type="submit" class="btn btn-primary btn-sm" ${can('products:create') ? '' : 'disabled'}>+ Add Category</button>
@@ -1637,11 +1683,12 @@ async function renderProductsSection() {
             <input type="checkbox" id="qp-kg-on" /> ⚖️ Enable Kilograms (250g / 500g / 1kg / 2kg / 5kg) Selector on Website
           </label>
           <div class="form-field">
-            <label>Product Image (Upload or URL)</label>
+            <label>Product Image (Auto-uploads &amp; compresses when selected)</label>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <img id="qp-img-preview" src="" alt="Preview" style="display:none; width:40px; height:40px; object-fit:contain; border-radius:6px; border:1px solid var(--slate-200); background:#fff;" />
               <input type="text" id="qp-img" placeholder="Upload image or leave blank" style="flex:1;" />
-              <input type="file" id="qp-img-file" accept="image/*" style="font-size:0.78rem;" />
-              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('qp-img-file','qp-img')">Upload</button>
+              <input type="file" id="qp-img-file" accept="image/*" onchange="uploadQuickImage('qp-img-file','qp-img','qp-img-preview')" style="font-size:0.78rem;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="uploadQuickImage('qp-img-file','qp-img','qp-img-preview')">Upload</button>
             </div>
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -1661,10 +1708,12 @@ async function renderProductsSection() {
         <table>
           <thead><tr><th>Product</th><th>Barcode</th><th>Category</th><th>Selling</th><th>Stock</th><th>KG Mode</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
-            ${data.products.map((p) => `
+            ${data.products.map((p) => {
+              const catImg = (adminState.categories || []).find((c) => c.id === p.category_id || c.name === p.category_name)?.image_url;
+              return `
               <tr>
                 <td style="display:flex; align-items:center; gap:8px;">
-                  <img src="${p.primary_image || '/images/cat-minimart.png'}" style="width:36px; height:36px; object-fit:contain; border-radius:6px;" />
+                  <img src="${p.primary_image || catImg || '/images/cat-minimart.png'}" style="width:36px; height:36px; object-fit:contain; border-radius:6px;" />
                   <div><strong>${p.name}</strong><div style="font-size:0.75rem; color:var(--slate-500);">${p.brand || ''}</div></div>
                 </td>
                 <td><code>${p.primary_barcode || '-'}</code></td>
@@ -1685,7 +1734,8 @@ async function renderProductsSection() {
                   ${can('products:publish') && p.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="changeProductStatus(${p.id}, 'disabled')">Disable</button>` : ''}
                 </td>
               </tr>
-            `).join('')}
+            `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -1695,6 +1745,10 @@ async function renderProductsSection() {
   document.getElementById('add-category-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      const catFile = document.getElementById('nc-img-file');
+      if (catFile && catFile.files?.[0]) {
+        await uploadQuickImage('nc-img-file', 'nc-img', 'nc-img-preview');
+      }
       await api('/api/admin/categories', {
         method: 'POST',
         body: JSON.stringify({
@@ -1716,23 +1770,36 @@ async function renderProductsSection() {
   });
 }
 
-window.uploadQuickImage = async (fileInputId, targetInputId) => {
+window.uploadQuickImage = async (fileInputId, targetInputId, previewImgId) => {
   const fileEl = document.getElementById(fileInputId);
   if (!fileEl || !fileEl.files?.[0]) return showToast('Select an image file first.', 'warning');
+  const compressed = await compressImageFile(fileEl.files[0], 600);
   const fd = new FormData();
-  fd.append('image', fileEl.files[0]);
+  fd.append('image', compressed);
   try {
     const res = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
     document.getElementById(targetInputId).value = res.image_url;
-    showToast('Image uploaded!');
+    const prev = document.getElementById(previewImgId || `${targetInputId}-preview`);
+    if (prev) {
+      prev.src = res.image_url;
+      prev.style.display = 'inline-block';
+    }
+    fileEl.value = '';
+    showToast('Image uploaded & compressed!');
+    return res.image_url;
   } catch (err) {
     showToast(err.message, 'error');
+    return null;
   }
 };
 
 window.saveQuickProductDraft = () => submitQuickProduct('draft');
 
 async function submitQuickProduct(status) {
+  const qpFile = document.getElementById('qp-img-file');
+  if (qpFile && qpFile.files?.[0]) {
+    await uploadQuickImage('qp-img-file', 'qp-img', 'qp-img-preview');
+  }
   const imgUrl = document.getElementById('qp-img').value.trim();
   const unit = document.getElementById('qp-unit').value;
   try {
@@ -2439,10 +2506,10 @@ async function renderBrandSection() {
           <label>Store Logo Image</label>
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <input type="text" id="bs-logo-url" value="${b.logo_url || ''}" placeholder="Upload logo or paste image URL" style="flex:1;" />
-            <input type="file" id="bs-logo-file" accept="image/*" style="font-size:0.8rem;" />
+            <input type="file" id="bs-logo-file" accept="image/*" onchange="uploadBrandLogo()" style="font-size:0.8rem;" />
             <button type="button" class="btn btn-secondary btn-sm" onclick="uploadBrandLogo()">Upload Logo</button>
           </div>
-          ${b.logo_url ? `<img src="${b.logo_url}" style="width:64px; height:64px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px; padding:4px;" />` : ''}
+          <img id="bs-logo-preview" src="${b.logo_url || ''}" style="display:${b.logo_url ? 'block' : 'none'}; width:64px; height:64px; object-fit:contain; margin-top:8px; border:1px solid var(--slate-200); border-radius:8px; padding:4px;" />
         </div>
 
         <h4 style="font-size:0.92rem; font-weight:700; color:var(--green-800); margin-top:6px;">Customer Care Details (Shown on Website)</h4>
@@ -2485,12 +2552,19 @@ async function renderBrandSection() {
 window.uploadBrandLogo = async () => {
   const fileInput = document.getElementById('bs-logo-file');
   if (!fileInput.files?.[0]) return showToast('Select a logo image first.', 'warning');
+  const compressed = await compressImageFile(fileInput.files[0], 512);
   const fd = new FormData();
-  fd.append('image', fileInput.files[0]);
+  fd.append('image', compressed);
   try {
     const data = await api('/api/admin/products/upload-image', { method: 'POST', body: fd });
     document.getElementById('bs-logo-url').value = data.image_url;
-    showToast('Logo uploaded! Click Save Brand & Customer Care Settings.');
+    const prev = document.getElementById('bs-logo-preview');
+    if (prev) {
+      prev.src = data.image_url;
+      prev.style.display = 'block';
+    }
+    fileInput.value = '';
+    showToast('Logo uploaded & compressed! Click Save Brand & Customer Care Settings.');
   } catch (err) {
     showToast(err.message, 'error');
   }

@@ -210,7 +210,7 @@ function renderProducts() {
         <button type="button" class="wishlist-btn" title="Save Product" onclick="toggleWishlist(${p.id}, this)">🤍</button>
         <div>
           <div class="product-img-wrap" onclick="openProductModal(${p.id})">
-            <img src="${p.image_url || '/images/cat-minimart.png'}" alt="${p.name}" loading="lazy" onerror="this.src='/images/cat-minimart.png'" />
+            <img src="${p.image_url || ((state.categories || []).find((c) => c.id === p.category_id || c.name === p.category_name)?.image_url) || '/images/cat-minimart.png'}" alt="${p.name}" loading="lazy" onerror="this.src='/images/cat-minimart.png'" />
           </div>
           <div class="product-brand">${p.brand || p.category_name || 'AKS MiniMart'}</div>
           <h3 class="product-name" onclick="openProductModal(${p.id})">${p.name}</h3>
@@ -280,7 +280,8 @@ window.openProductModal = async (id) => {
   if (!res.ok) return showToast('Product could not be loaded.', 'error');
   const { product, related } = await res.json();
 
-  const img = product.images && product.images[0] ? product.images[0].image_url : '/images/cat-minimart.png';
+  const catFallbackImg = (state.categories || []).find((c) => c.id === product.category_id || c.name === product.category_name)?.image_url || '/images/cat-minimart.png';
+  const img = product.images && product.images[0] ? product.images[0].image_url : catFallbackImg;
   const hasMrp = product.mrp && product.mrp > product.selling_price;
 
   const modal = document.getElementById('product-modal-content');
@@ -322,7 +323,7 @@ window.openProductModal = async (id) => {
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">
           ${related.map((r) => `
             <div onclick="openProductModal(${r.id})" style="border:1px solid var(--slate-200); border-radius:8px; padding:8px; cursor:pointer;">
-              <img src="${r.image_url || '/images/cat-minimart.png'}" alt="${r.name}" style="width:100%; height:70px; object-fit:contain;" />
+              <img src="${r.image_url || ((state.categories || []).find((c) => c.id === r.category_id || c.name === r.category_name)?.image_url) || '/images/cat-minimart.png'}" alt="${r.name}" style="width:100%; height:70px; object-fit:contain;" />
               <div style="font-size:0.82rem; font-weight:600; margin-top:4px;">${r.name}</div>
               <div style="font-size:0.85rem; font-weight:700; color:var(--green-800);">${fmtINR(r.selling_price)}</div>
             </div>
