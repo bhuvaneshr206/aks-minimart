@@ -290,12 +290,22 @@ router.get('/audit-logs', requirePermission('dashboard:view'), (req, res) => {
 
 // Categories management
 router.get('/categories', requirePermission('products:view'), (req, res) => {
-  const categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
+  let categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
+  if (categories.length === 0) {
+    const defaults = [
+      ['Mini Mart', 'mini-mart', 'Everyday groceries & essentials', '/images/cat-minimart.png', 2],
+      ['Dairy Products', 'dairy-products', 'Fresh milk, curd & butter', '/images/cat-dairy.png', 5],
+      ['Snacks & Drinks', 'snacks-drinks', 'Biscuits, chips & beverages', '/images/cat-snacks.png', 6],
+    ];
+    const ins = db.prepare('INSERT OR IGNORE INTO categories (name, slug, description, image_url, sort_order) VALUES (?, ?, ?, ?, ?)');
+    defaults.forEach((d) => ins.run(...d));
+    categories = db.prepare('SELECT * FROM categories ORDER BY sort_order ASC, name ASC').all();
+  }
   const subcategories = db.prepare('SELECT * FROM subcategories ORDER BY name ASC').all();
   res.json({ categories, subcategories });
 });
 
-router.post('/categories', requirePermission('products:create'), (req, res) => {
+router.post('/categories', requirePermission('products:create'), async (req, res) => {
   const { name, description = '', image_url = '/images/cat-minimart.png', sort_order = 10 } = req.body || {};
   if (!name || !String(name).trim()) {
     return res.status(400).json({ error: 'Category name is required.' });
@@ -311,15 +321,19 @@ router.post('/categories', requirePermission('products:create'), (req, res) => {
     VALUES (?, ?, ?, ?, ?)
   `).run(cleanName, slug, String(description || '').trim(), String(image_url || '/images/cat-minimart.png').trim(), Number(sort_order) || 10);
 
+  const { flushCloudBackup } = require('../db/schema');
+  await flushCloudBackup().catch(() => {});
   logAudit(req.admin, 'create_category', 'category', r.lastInsertRowid, null, { name: cleanName }, req);
   broadcastEvent('catalog_refresh', { category_added: cleanName });
   res.status(201).json({ id: r.lastInsertRowid, category: db.prepare('SELECT * FROM categories WHERE id = ?').get(r.lastInsertRowid) });
 });
 
-router.delete('/categories/:id', requirePermission('products:publish'), (req, res) => {
+router.delete('/categories/:id', requirePermission('products:publish'), async (req, res) => {
   const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
   if (!cat) return res.status(404).json({ error: 'Category not found.' });
   db.prepare('DELETE FROM categories WHERE id = ?').run(cat.id);
+  const { flushCloudBackup } = require('../db/schema');
+  await flushCloudBackup().catch(() => {});
   logAudit(req.admin, 'delete_category', 'category', cat.id, { name: cat.name }, null, req);
   broadcastEvent('catalog_refresh', { category_deleted: cat.id });
   res.json({ ok: true });
