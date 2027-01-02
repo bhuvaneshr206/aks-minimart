@@ -4,7 +4,7 @@ const zlib = require('zlib');
 function getUpstashConfig() {
   const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
   const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-  return { url: url.replace(/\\/+$/, ''), token };
+  return { url: url.replace(/\/+$/, ''), token };
 }
 
 function isCloudSyncEnabled() {
@@ -14,7 +14,7 @@ function isCloudSyncEnabled() {
 
 const CLOUD_KEY = 'aks_minimart_db_snapshot_v1';
 const SNAPSHOT_PREFIX = 'gzip-v1:';
-const SQLITE_HEADER = Buffer.from('SQLite format 3\\0', 'binary');
+const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'binary');
 
 function isValidSqliteBuffer(buf) {
   return Buffer.isBuffer(buf) && buf.length > 100 && buf.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER);
@@ -54,8 +54,8 @@ async function restoreDbFromCloud(dbPath) {
   const { url, token } = getUpstashConfig();
   if (!url || !token) return false;
   try {
-    const res = await fetch(`${url}/get/${CLOUD_KEY}`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(\`\${url}/get/\${CLOUD_KEY}\`, {
+      headers: { Authorization: \`Bearer \${token}\` },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) {
@@ -91,10 +91,10 @@ async function backupDbToCloudOnce(dbPath) {
 
     // Upstash REST SET expects the value as the raw request body. JSON.stringify
     // adds quote characters to the Redis value and makes a later SQLite restore fail.
-    const res = await fetch(`${url}/set/${CLOUD_KEY}`, {
+    const res = await fetch(\`\${url}/set/\${CLOUD_KEY}\`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: \`Bearer \${token}\`,
         'Content-Type': 'text/plain; charset=utf-8',
       },
       body: payload,
@@ -112,8 +112,8 @@ async function backupDbToCloudOnce(dbPath) {
 
     // Read the value back and validate the decompressed SQLite header before
     // telling the admin panel that the save is safely stored in the cloud.
-    const verify = await fetch(`${url}/get/${CLOUD_KEY}`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const verify = await fetch(\`\${url}/get/\${CLOUD_KEY}\`, {
+      headers: { Authorization: \`Bearer \${token}\` },
       signal: AbortSignal.timeout(2500),
     });
     if (!verify.ok) {
