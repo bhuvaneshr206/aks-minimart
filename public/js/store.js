@@ -417,12 +417,111 @@ document.getElementById('sort-select').addEventListener('change', (e) => {
 });
 
 let searchTimer;
-document.getElementById('search-input').addEventListener('input', (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => {
-    state.search = e.target.value;
-    loadCatalog();
-  }, 250);
+const searchInputEl = document.getElementById('search-input');
+const searchClearEl = document.getElementById('search-clear-btn');
+const searchSugEl = document.getElementById('search-suggestions');
+
+window.clearStoreSearch = () => {
+  if (searchInputEl) searchInputEl.value = '';
+  if (searchClearEl) searchClearEl.style.display = 'none';
+  if (searchSugEl) searchSugEl.style.display = 'none';
+  state.search = '';
+  loadCatalog();
+};
+
+function renderSearchSuggestions(q, products) {
+  if (!searchSugEl) return;
+  const trimmed = String(q || '').trim();
+  if (!trimmed) {
+    searchSugEl.style.display = 'none';
+    return;
+  }
+  const lower = trimmed.toLowerCase();
+  const matchedCats = (state.categories || []).filter((c) => c.name.toLowerCase().includes(lower)).slice(0, 3);
+  const matchedBrands = [...new Set((products || []).map((p) => p.brand).filter((b) => b && b.toLowerCase().includes(lower)))].slice(0, 4);
+  const topProds = (products || []).slice(0, 6);
+
+  if (!matchedCats.length && !matchedBrands.length && !topProds.length) {
+    searchSugEl.innerHTML = `<div style="padding:14px; text-align:center; font-size:0.84rem; color:var(--slate-500);">No products found for "<strong>${trimmed}</strong>". Try another word.</div>`;
+    searchSugEl.style.display = 'block';
+    return;
+  }
+
+  searchSugEl.innerHTML = `
+    ${matchedCats.length || matchedBrands.length ? `
+      <div style="padding:8px 12px; border-bottom:1px solid var(--slate-100); display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+        ${matchedCats.map((c) => `<button type="button" onclick="selectSearchCategory('${c.slug}')" style="background:var(--green-50); color:var(--green-800); border:1px solid var(--green-200); border-radius:999px; padding:3px 10px; font-size:0.75rem; font-weight:700; cursor:pointer;">📂 ${c.name}</button>`).join('')}
+        ${matchedBrands.map((b) => `<button type="button" onclick="selectSearchBrand('${String(b).replace(/'/g, "\\'")}')" style="background:var(--slate-100); color:var(--slate-800); border:1px solid var(--slate-200); border-radius:999px; padding:3px 10px; font-size:0.75rem; font-weight:600; cursor:pointer;">🏷️ ${b}</button>`).join('')}
+      </div>
+    ` : ''}
+    ${topProds.map((p) => {
+      const catImg = (state.categories || []).find((c) => c.id === p.category_id || c.name === p.category_name)?.image_url;
+      return `
+        <div onclick="openSearchProduct(${p.id})" style="display:flex; align-items:center; gap:10px; padding:9px 12px; cursor:pointer; border-bottom:1px solid var(--slate-100);" onmouseover="this.style.background='var(--slate-50)'" onmouseout="this.style.background='transparent'">
+          <img src="${p.image_url || catImg || '/images/cat-minimart.png'}" alt="${p.name}" style="width:36px; height:36px; object-fit:contain; border-radius:6px; background:#fff; border:1px solid var(--slate-200);" />
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.86rem; font-weight:700; color:var(--slate-900); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${p.name}</div>
+            <div style="font-size:0.74rem; color:var(--slate-500);">${p.brand ? `${p.brand} • ` : ''}${p.category_name || ''}</div>
+          </div>
+          <div style="font-size:0.86rem; font-weight:800; color:var(--green-800);">${fmtINR(p.selling_price)}</div>
+        </div>
+      `;
+    }).join('')}
+  `;
+  searchSugEl.style.display = 'block';
+}
+
+window.selectSearchCategory = (slug) => {
+  if (searchSugEl) searchSugEl.style.display = 'none';
+  if (searchInputEl) searchInputEl.value = '';
+  if (searchClearEl) searchClearEl.style.display = 'none';
+  state.search = '';
+  state.activeCategory = slug;
+  loadCatalog();
+  document.getElementById('catalog-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+window.selectSearchBrand = (brand) => {
+  if (searchSugEl) searchSugEl.style.display = 'none';
+  if (searchInputEl) searchInputEl.value = brand;
+  if (searchClearEl) searchClearEl.style.display = 'inline-block';
+  state.activeCategory = 'all';
+  state.search = brand;
+  loadCatalog();
+  document.getElementById('catalog-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+window.openSearchProduct = (id) => {
+  if (searchSugEl) searchSugEl.style.display = 'none';
+  openProductModal(id);
+};
+
+if (searchInputEl) {
+  searchInputEl.addEventListener('input', (e) => {
+    const val = e.target.value;
+    if (searchClearEl) searchClearEl.style.display = val.trim() ? 'inline-block' : 'none';
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => {
+      state.search = val;
+      if (val.trim()) state.activeCategory = 'all';
+      await loadCatalog();
+      renderSearchSuggestions(val, state.products);
+    }, 220);
+  });
+
+  searchInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (searchSugEl) searchSugEl.style.display = 'none';
+      document.getElementById('catalog-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+}
+
+document.addEventListener('click', (e) => {
+  if (searchSugEl && !e.target.closest('.search-box')) {
+    searchSugEl.style.display = 'none';
+  }
 });
 
 let storePaymentSettings = {

@@ -476,9 +476,12 @@ router.get('/catalog', (req, res) => {
   }
 
   if (search && String(search).trim()) {
-    const q = `%${String(search).trim()}%`;
-    where.push(`(p.name LIKE ? OR p.brand LIKE ? OR p.description LIKE ? OR p.primary_barcode LIKE ?)`);
-    params.push(q, q, q, q);
+    const tokens = String(search).trim().toLowerCase().split(/\s+/).filter(Boolean);
+    tokens.forEach((tok) => {
+      const q = `%${tok}%`;
+      where.push(`(LOWER(p.name) LIKE ? OR LOWER(COALESCE(p.brand, '')) LIKE ? OR LOWER(COALESCE(p.description, '')) LIKE ? OR LOWER(COALESCE(p.primary_barcode, '')) LIKE ? OR LOWER(COALESCE(c.name, '')) LIKE ?)`);
+      params.push(q, q, q, q, q);
+    });
   }
 
   let orderBy = 'i.sold_quantity DESC, p.created_at DESC';
