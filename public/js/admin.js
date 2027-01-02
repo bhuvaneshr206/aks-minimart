@@ -314,6 +314,32 @@ async function enterAdminShell() {
       ? 'scanner'
       : 'dashboard';
   navigateTo(defaultSection);
+  connectAdminSSE();
+  if (!window._adminLivePoll) {
+    window._adminLivePoll = setInterval(() => {
+      if (!adminState.token || document.hidden) return;
+      if (['dashboard', 'orders', 'customers', 'support'].includes(adminState.section)) {
+        navigateTo(adminState.section);
+      }
+    }, 15000);
+  }
+}
+
+function connectAdminSSE() {
+  if (!window.EventSource || window._adminSse) return;
+  try {
+    const es = new EventSource('/api/events');
+    window._adminSse = es;
+    const refreshIfViewing = (sections) => {
+      if (sections.includes(adminState.section)) {
+        navigateTo(adminState.section);
+      }
+    };
+    es.addEventListener('order_updated', () => refreshIfViewing(['dashboard', 'orders', 'customers']));
+    es.addEventListener('stock_updated', () => refreshIfViewing(['dashboard', 'orders', 'inventory', 'products']));
+    es.addEventListener('product_updated', () => refreshIfViewing(['dashboard', 'products', 'inventory']));
+    es.addEventListener('customer_updated', () => refreshIfViewing(['dashboard', 'customers']));
+  } catch (_) {}
 }
 
 function applyAdminBrand(brand) {

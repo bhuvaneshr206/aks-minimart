@@ -775,6 +775,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
   try {
     const order = placeOrderTx();
     broadcastEvent('stock_updated', { order_number: order.order_number });
+    broadcastEvent('order_updated', { order_number: order.order_number });
     res.status(201).json({ order });
   } catch (err) {
     res.status(400).json({ error: err.message });
