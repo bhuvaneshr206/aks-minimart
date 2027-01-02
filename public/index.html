@@ -31,8 +31,8 @@
       </div>
 
       <div class="header-actions">
-        <button type="button" class="btn btn-secondary btn-sm" id="theme-toggle-btn" onclick="toggleTheme()" title="Toggle Dark/Light Mode">🌙 Dark</button>
-        <button type="button" class="btn btn-secondary btn-sm" id="open-care-btn" onclick="openCustomerCareModal()">🎧 Customer Care</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="theme-toggle-btn" onclick="toggleTheme()" title="Toggle Dark/Light Mode" style="padding:5px 8px; font-size:0.75rem;">🌙</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="open-care-btn" onclick="openCustomerCareModal()" title="Customer Care" style="padding:5px 8px; font-size:0.75rem;">🎧 Care</button>
         <a href="/account" class="btn btn-outline-green btn-sm" id="customer-account-link">👤 Login / Account</a>
         <div id="customer-welcome-wrap" style="display:none; align-items:center; gap:8px;">
           <span id="customer-welcome-name" class="badge badge-green" style="padding:6px 10px; font-size:0.82rem;"></span>
@@ -53,27 +53,27 @@
   </header>
 
   <main class="container">
-    <div id="pwa-install-banner" style="display:none; background:#14532d; color:#ffffff; padding:12px 16px; border-radius:10px; margin-bottom:14px; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <img src="/images/icon-192.png" alt="AKS" style="width:36px; height:36px; border-radius:8px;" />
-        <div>
-          <strong style="font-size:0.95rem;">Install AKS MiniMart App</strong>
-          <div id="pwa-install-sub" style="font-size:0.78rem; opacity:0.9;">Add shortcut to your mobile home screen for 1-tap shopping</div>
+    <div id="pwa-install-banner" style="display:none; background:#14532d; color:#ffffff; padding:7px 12px; border-radius:8px; margin-bottom:8px; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap;">
+      <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+        <img src="/images/icon-192.png" alt="AKS" style="width:28px; height:28px; border-radius:6px; flex-shrink:0;" />
+        <div style="min-width:0;">
+          <strong style="font-size:0.82rem; display:block; line-height:1.15;">Install AKS MiniMart</strong>
+          <div id="pwa-install-sub" style="font-size:0.7rem; opacity:0.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">1-tap home screen shortcut</div>
         </div>
       </div>
-      <div style="display:flex; gap:8px;">
-        <button class="btn btn-sm" id="pwa-install-btn" style="background:#22c55e; color:#0f172a; font-weight:700;">Install Shortcut</button>
-        <button class="btn btn-sm" onclick="document.getElementById('pwa-install-banner').style.display='none'" style="color:#cbd5e1;">✕</button>
+      <div style="display:flex; gap:6px; flex-shrink:0;">
+        <button class="btn btn-sm" id="pwa-install-btn" style="background:#22c55e; color:#0f172a; font-weight:700; padding:4px 9px; font-size:0.75rem;">Install</button>
+        <button class="btn btn-sm" onclick="document.getElementById('pwa-install-banner').style.display='none'" style="color:#cbd5e1; padding:4px 6px;">✕</button>
       </div>
     </div>
 
     <section class="hero-strip">
       <div class="hero-strip-left">
-        <span class="badge badge-green" style="font-size:0.78rem; padding:5px 10px;">⚡ 10–20 Min Fresh Delivery</span>
+        <span class="badge badge-green" style="font-size:0.72rem; padding:3px 8px;">⚡ 10–20 Min</span>
         <h1>Fresh Groceries, Chicken &amp; Essentials</h1>
       </div>
       <div class="hero-strip-right">
-        <button class="btn btn-primary btn-sm" id="hero-shop-btn">Shop Now ↓</button>
+        <button class="btn btn-primary btn-sm" id="hero-shop-btn" style="padding:5px 10px; font-size:0.76rem;">Shop ↓</button>
       </div>
     </section>
 

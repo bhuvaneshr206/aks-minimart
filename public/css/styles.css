@@ -309,12 +309,12 @@ input, select, textarea {
   background: linear-gradient(90deg, #dcfce7 0%, #f0fdf4 100%);
   border: 1px solid var(--green-100);
   border-radius: var(--radius-md);
-  padding: 12px 18px;
+  padding: 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: 8px;
+  margin-bottom: 10px;
   box-shadow: var(--shadow-sm);
 }
 
@@ -326,12 +326,12 @@ input, select, textarea {
 .hero-strip-left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .hero-strip-left h1 {
-  font-size: 1.15rem;
+  font-size: 0.96rem;
   font-weight: 800;
   color: var(--green-900);
   margin: 0;
@@ -657,17 +657,27 @@ input, select, textarea {
 
 @media (max-width: 860px) {
   .header-top {
-    padding: 10px 14px;
-    gap: 10px;
+    padding: 7px 12px;
+    gap: 6px;
+  }
+  .brand-logo {
+    font-size: 1.05rem;
+    gap: 7px;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    font-size: 0.85rem;
   }
   .search-box {
     order: 3;
     flex: 1 1 100%;
     min-width: 0;
+    padding: 6px 10px;
   }
   .header-actions {
     margin-left: auto;
-    gap: 6px;
+    gap: 5px;
   }
   .header-actions #customer-account-link,
   .header-actions #customer-welcome-wrap,
@@ -675,45 +685,52 @@ input, select, textarea {
     display: none !important;
   }
   .header-actions .btn-sm {
-    padding: 6px 10px;
-    font-size: 0.78rem;
+    padding: 5px 8px;
+    font-size: 0.74rem;
   }
   .container {
-    padding: 12px 14px;
+    padding: 8px 12px;
+  }
+  .section-header {
+    margin-bottom: 8px;
+  }
+  .section-title {
+    font-size: 1.05rem;
   }
   .hero-banner {
     grid-template-columns: 1fr;
     gap: 0;
-    margin-bottom: 16px;
+    margin-bottom: 10px;
   }
   .hero-copy {
-    padding: 16px;
+    padding: 12px;
   }
   .hero-copy h1 {
-    font-size: 1.38rem;
-    margin-bottom: 6px;
+    font-size: 1.2rem;
+    margin-bottom: 4px;
   }
   .hero-copy p {
-    font-size: 0.88rem;
-    margin-bottom: 12px;
+    font-size: 0.84rem;
+    margin-bottom: 10px;
   }
   .hero-media {
-    height: 150px;
+    height: 120px;
   }
   .category-grid {
     grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin-bottom: 18px;
+    gap: 6px;
+    margin-bottom: 12px;
   }
   .category-card {
-    padding: 8px 6px;
+    padding: 6px 4px;
+    gap: 4px;
   }
   .category-card img {
-    width: 56px;
-    height: 56px;
+    width: 44px;
+    height: 44px;
   }
   .category-card span {
-    font-size: 0.76rem;
+    font-size: 0.72rem;
   }
   .promo-strip {
     grid-template-columns: 1fr;
