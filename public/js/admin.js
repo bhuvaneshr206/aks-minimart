@@ -1523,9 +1523,14 @@ async function renderProductsSection() {
         </form>
         <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:12px;">
           ${adminState.categories.map((c) => `
-            <span class="badge badge-green" style="padding:5px 10px;">
-              ${c.name}
-              ${can('products:publish') ? `<button type="button" onclick="deleteCategory(${c.id}, '${String(c.name).replace(/'/g, '')}')" style="margin-left:6px; color:#991b1b; font-weight:800;">✕</button>` : ''}
+            <span class="badge badge-${c.is_active !== 0 ? 'green' : 'slate'}" style="padding:5px 10px; display:inline-flex; align-items:center; gap:6px;">
+              <span>${c.name} ${c.is_active === 0 ? '(Hidden)' : ''}</span>
+              ${can('products:publish') ? `
+                <button type="button" onclick="toggleCategoryActive(${c.id})" title="${c.is_active !== 0 ? 'Hide on Website' : 'Show on Website'}" style="font-size:0.76rem; font-weight:700;">
+                  ${c.is_active !== 0 ? '👁️ ON' : '🚫 OFF'}
+                </button>
+                <button type="button" onclick="deleteCategory(${c.id}, '${String(c.name).replace(/'/g, '')}')" style="color:#991b1b; font-weight:800;">✕</button>
+              ` : ''}
             </span>
           `).join('')}
         </div>
@@ -1563,6 +1568,9 @@ async function renderProductsSection() {
               </select>
             </div>
           </div>
+          <label style="display:flex; align-items:center; gap:8px; font-size:0.84rem; font-weight:600; color:var(--green-800);">
+            <input type="checkbox" id="qp-kg-on" /> ⚖️ Enable Kilograms (250g / 500g / 1kg / 2kg / 5kg) Selector on Website
+          </label>
           <div class="form-field">
             <label>Product Image (Upload or URL)</label>
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1586,7 +1594,7 @@ async function renderProductsSection() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Product</th><th>Barcode</th><th>Category</th><th>Selling</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Product</th><th>Barcode</th><th>Category</th><th>Selling</th><th>Stock</th><th>KG Mode</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>
             ${data.products.map((p) => `
               <tr>
@@ -1598,6 +1606,13 @@ async function renderProductsSection() {
                 <td>${p.category_name || '-'}</td>
                 <td><strong>${fmtINR(p.selling_price)}</strong></td>
                 <td>${p.available_stock} ${p.stock_unit}</td>
+                <td>
+                  ${can('products:publish') ? `
+                    <button class="btn btn-${p.allow_kg_selection ? 'outline-green' : 'secondary'} btn-sm" onclick="toggleProductKgMode(${p.id})">
+                      ⚖️ ${p.allow_kg_selection ? 'KG ON' : 'KG OFF'}
+                    </button>
+                  ` : (p.allow_kg_selection ? 'ON' : 'OFF')}
+                </td>
                 <td><span class="badge badge-${p.status === 'active' ? 'green' : p.status === 'draft' ? 'amber' : 'red'}">${p.status}</span></td>
                 <td>
                   <button class="btn btn-secondary btn-sm" onclick="navigateTo('scanner'); setTimeout(() => editProductInScanner(${p.id}), 60)">Edit</button>
@@ -1668,6 +1683,7 @@ async function submitQuickProduct(status) {
         weight: Number(document.getElementById('qp-weight').value || 1),
         weight_unit: unit,
         stock_unit: unit === 'g' || unit === 'kg' ? 'Kilogram' : unit === 'ml' || unit === 'L' ? 'Litre' : 'Piece',
+        allow_kg_selection: document.getElementById('qp-kg-on').checked,
         images: imgUrl ? [{ image_url: imgUrl, source: 'upload', is_primary: true }] : [],
         status,
       }),
@@ -1678,6 +1694,26 @@ async function submitQuickProduct(status) {
     showToast(err.message, 'error');
   }
 }
+
+window.toggleCategoryActive = async (id) => {
+  try {
+    const res = await api(`/api/admin/categories/${id}/toggle`, { method: 'PATCH' });
+    showToast(res.is_active ? 'Category is now VISIBLE on Customer Website.' : 'Category is now HIDDEN from Customer Website.');
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
+
+window.toggleProductKgMode = async (id) => {
+  try {
+    const res = await api(`/api/admin/products/${id}/toggle-kg`, { method: 'PATCH' });
+    showToast(res.allow_kg_selection ? 'Kilograms selector enabled on website!' : 'Kilograms selector turned OFF.');
+    renderProductsSection();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+};
 
 window.deleteCategory = async (id, name) => {
   if (!confirm(`Delete category "${name}"?`)) return;

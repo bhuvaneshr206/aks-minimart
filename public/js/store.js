@@ -215,12 +215,21 @@ function renderProducts() {
           <div class="product-brand">${p.brand || p.category_name || 'AKS MiniMart'}</div>
           <h3 class="product-name" onclick="openProductModal(${p.id})">${p.name}</h3>
           <div class="product-weight">${p.weight ? `${p.weight} ${p.weight_unit || ''}` : (p.stock_unit || '')}</div>
+          ${p.allow_kg_selection ? `
+            <select id="kg-sel-${p.id}" onchange="updateProductKgPrice(${p.id}, ${p.selling_price}, ${p.mrp || 0})" style="width:100%; margin:6px 0; padding:5px 8px; border:1px solid var(--green-500); border-radius:6px; font-size:0.78rem; background:var(--white); color:var(--slate-900); font-weight:600;">
+              <option value="1">1 kg — ${fmtINR(p.selling_price)}</option>
+              <option value="0.25">250 g (0.25 kg) — ${fmtINR(p.selling_price * 0.25)}</option>
+              <option value="0.5">500 g (0.5 kg) — ${fmtINR(p.selling_price * 0.5)}</option>
+              <option value="2">2 kg — ${fmtINR(p.selling_price * 2)}</option>
+              <option value="5">5 kg — ${fmtINR(p.selling_price * 5)}</option>
+            </select>
+          ` : ''}
         </div>
         <div>
           <div style="margin-bottom:6px;">${stockBadge}</div>
           <div class="price-row" style="align-items:center;">
-            ${hasMrpDiscount ? `<span class="price-mrp">${fmtINR(p.mrp)}</span>` : ''}
-            <span class="price-pill">${fmtINR(p.selling_price)}</span>
+            ${hasMrpDiscount ? `<span class="price-mrp" id="price-mrp-${p.id}">${fmtINR(p.mrp)}</span>` : ''}
+            <span class="price-pill" id="price-pill-${p.id}">${fmtINR(p.selling_price)}</span>
           </div>
           ${qty > 0 ? `
             <div class="qty-stepper">
@@ -239,9 +248,31 @@ function renderProducts() {
   }).join('');
 }
 
+window.updateProductKgPrice = (id, basePrice, baseMrp) => {
+  const sel = document.getElementById(`kg-sel-${id}`);
+  const mult = sel ? Number(sel.value) : 1;
+  const pill = document.getElementById(`price-pill-${id}`);
+  const mrpEl = document.getElementById(`price-mrp-${id}`);
+  if (pill) pill.textContent = fmtINR(Math.round(basePrice * mult * 100) / 100);
+  if (mrpEl && baseMrp) mrpEl.textContent = fmtINR(Math.round(baseMrp * mult * 100) / 100);
+};
+
 window.addToCartById = (id) => {
   const prod = state.products.find((p) => p.id === id);
-  if (prod) addToCart(prod);
+  if (!prod) return;
+  if (prod.allow_kg_selection) {
+    const sel = document.getElementById(`kg-sel-${id}`);
+    const mult = sel ? Number(sel.value) : 1;
+    const label = mult < 1 ? `${mult * 1000}g` : `${mult} kg`;
+    addToCart({
+      ...prod,
+      name: `${prod.name} (${label})`,
+      selling_price: Math.round(prod.selling_price * mult * 100) / 100,
+      kg_multiplier: mult,
+    });
+    return;
+  }
+  addToCart(prod);
 };
 
 window.openProductModal = async (id) => {
@@ -1025,6 +1056,23 @@ document.getElementById('checkout-form').addEventListener('submit', async (e) =>
   btn.textContent = 'Verifying stock & prices...';
 
   function showOrderConfirmation(order, methodLabel) {
+    try {
+      const saved = JSON.parse(localStorage.getItem('aks_my_orders') || '[]');
+      const entry = {
+        order_number: order.order_number,
+        delivery_otp: order.delivery_otp || '',
+        total_amount: order.total_amount,
+        payment_method: methodLabel,
+        payment_status: order.payment_status || 'placed',
+        status: order.status || 'placed',
+        items: order.items || state.cart.map((c) => ({ product_name: c.name, quantity: c.quantity })),
+        created_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      };
+      if (!saved.some((x) => x.order_number === entry.order_number)) {
+        saved.unshift(entry);
+        localStorage.setItem('aks_my_orders', JSON.stringify(saved.slice(0, 50)));
+      }
+    } catch (_) {}
     state.cart = [];
     saveCart();
     loadCatalog();
@@ -1208,7 +1256,34 @@ function connectSSE() {
   evtSource.addEventListener('catalog_refresh', () => {
     loadCategories();
     loadCatalog();
+    loadFrontOffers();
   });
+}
+
+async function loadFrontOffers() {
+  const strip = document.getElementById('front-offers-strip');
+  if (!strip) return;
+  try {
+    const res = await fetch('/api/public/offers');
+    const data = await res.json();
+    const offers = data.offers || [];
+    if (offers.length === 0) {
+      strip.style.display = 'none';
+      return;
+    }
+    strip.style.display = 'grid';
+    strip.style.gridTemplateColumns = 'repeat(auto-fit, minmax(220px, 1fr))';
+    strip.style.gap = '10px';
+    strip.innerHTML = offers.map((o) => `
+      <div style="background:linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border:1px dashed var(--green-600); border-radius:10px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-weight:800; font-size:0.88rem; color:#14532d;">🎉 ${o.title}</div>
+          <div style="font-size:0.76rem; color:#166534;">${o.description || (o.discount_type === 'percentage' ? o.discount_value + '% OFF' : '₹' + o.discount_value + ' OFF')}${o.min_order ? ' • Min ₹' + o.min_order : ''}</div>
+        </div>
+        <span class="badge badge-green" style="font-weight:800; font-size:0.8rem; padding:4px 10px;">${o.code}</span>
+      </div>
+    `).join('');
+  } catch (_) {}
 }
 
 let storeBrandSettings = {
@@ -1259,6 +1334,7 @@ window.openCustomerCareModal = () => {
 (async function init() {
   await loadBrandSettings();
   await refreshCustomerHeader();
+  await loadFrontOffers();
   await loadServiceAreas();
   await loadCategories();
   await loadCatalog();

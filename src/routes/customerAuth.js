@@ -12,7 +12,15 @@ const googleClient = process.env.GOOGLE_CLIENT_ID ? new OAuth2Client(process.env
 
 function signCustomerToken(customer) {
   return jwt.sign(
-    { id: customer.id, email: customer.normalized_email, type: 'customer', tv: customer.token_version },
+    {
+      id: customer.id,
+      email: customer.email,
+      normalized_email: customer.normalized_email,
+      full_name: customer.full_name,
+      mobile: customer.mobile || null,
+      type: 'customer',
+      tv: customer.token_version,
+    },
     CUSTOMER_JWT_SECRET,
     { expiresIn: '7d', audience: 'aks-customer' }
   );

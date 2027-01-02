@@ -194,8 +194,8 @@ router.post('/', requirePermission('products:create'), (req, res) => {
         name, slug, brand, primary_barcode, description, category_id, subcategory_id,
         weight, weight_unit, packaging_type, manufacturer, ingredients,
         purchase_price, selling_price, mrp, discount_type, discount_value, offer_price, tax_rate,
-        status, data_source, field_sources, created_by, updated_by
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        status, data_source, field_sources, allow_kg_selection, created_by, updated_by
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       String(body.name).trim(),
       slug,
@@ -219,6 +219,7 @@ router.post('/', requirePermission('products:create'), (req, res) => {
       targetStatus,
       body.data_source || 'manual',
       JSON.stringify(body.field_sources || {}),
+      body.allow_kg_selection ? 1 : 0,
       req.admin.id,
       req.admin.id
     );
@@ -403,6 +404,16 @@ router.post('/:id/barcodes', requirePermission('scanner:use'), (req, res) => {
 
   logAudit(req.admin, 'add_alternate_barcode', 'product', req.params.id, null, { barcode: v.barcode }, req);
   res.status(201).json({ ok: true, barcode: v.barcode, format: v.format });
+});
+
+router.patch('/:id/toggle-kg', requirePermission('products:publish'), (req, res) => {
+  const existing = db.prepare('SELECT id, allow_kg_selection FROM products WHERE id = ?').get(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Product not found.' });
+  const next = existing.allow_kg_selection ? 0 : 1;
+  db.prepare('UPDATE products SET allow_kg_selection = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(next, existing.id);
+  logAudit(req.admin, 'toggle_product_kg', 'product', existing.id, { allow_kg_selection: existing.allow_kg_selection }, { allow_kg_selection: next }, req);
+  broadcastEvent('product_updated', { product_id: existing.id, allow_kg_selection: Boolean(next) });
+  res.json({ ok: true, allow_kg_selection: Boolean(next) });
 });
 
 module.exports = router;

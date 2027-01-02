@@ -12,6 +12,7 @@
   <meta name="apple-mobile-web-app-title" content="AKS MiniMart" />
   <meta name="description" content="Shop fresh groceries, chicken, dairy, fruits, vegetables, juices, and snacks at AKS MiniMart with fast local delivery." />
   <link rel="stylesheet" href="/css/styles.css?v=3" />
+  <link rel="stylesheet" href="/lib/leaflet/leaflet.css" />
 </head>
 <body>
   <header class="store-header">
@@ -76,6 +77,8 @@
         <button class="btn btn-primary btn-sm" id="hero-shop-btn">Shop Now ↓</button>
       </div>
     </section>
+
+    <div id="front-offers-strip" style="display:none; margin-bottom:14px;"></div>
 
     <section>
       <div class="section-header">
@@ -190,35 +193,29 @@
           </div>
         </div>
 
-        <!-- Interactive Mappls Location & GPS Pin Picker -->
+        <!-- Interactive Google Maps / GPS Pin Picker -->
         <div id="checkout-map-wrapper">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
             <label style="font-size:0.82rem; font-weight:700;">Delivery Location Pin 📍 (Drag Pin to Exact House) *</label>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 USE MY CURRENT LOCATION</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="cust-retry-gps-btn" onclick="useCurrentGpsLocation()" style="display:none;">🔄 Retry Location</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="useCurrentGpsLocation()">📍 Use My Current Location</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="recenterGpsPin()" title="Recenter map on GPS">🎯 Recenter</button>
               <button type="button" class="btn btn-secondary btn-sm" id="map-fullscreen-btn" onclick="toggleFullscreenMap()">⛶ Full Map</button>
             </div>
           </div>
-          <div style="position:relative; margin-bottom:8px;">
-            <div style="display:flex; gap:8px;">
-              <input type="text" id="cust-pincode" autocomplete="off" placeholder="Search street, building, locality, or 6-digit PIN code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
-              <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
-            </div>
-            <div id="cust-search-results" style="display:none; position:absolute; left:0; right:0; top:100%; margin-top:4px; background:#fff; border:1px solid var(--slate-300); border-radius:8px; box-shadow:0 10px 24px rgba(15,23,42,0.14); max-height:220px; overflow-y:auto; z-index:900;"></div>
+          <div style="display:flex; gap:8px; margin-bottom:8px;">
+            <input type="text" id="cust-pincode" placeholder="Search Village, Street, Landmark, or 6-digit Pin Code..." style="flex:1; padding:8px 10px; border:1px solid var(--slate-300); border-radius:8px; font-size:0.84rem;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="lookupPincodeAndPinMap()">Find 📍</button>
           </div>
           <div id="delivery-map" style="height:220px; width:100%; border-radius:10px; border:1px solid var(--slate-300); z-index:1;"></div>
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; font-size:0.76rem;">
             <span id="map-pin-coords" style="color:var(--green-800); font-weight:600;">Tap map, search, or click "Use My Current Location"</span>
             <span id="map-gps-accuracy" style="color:var(--slate-600); font-weight:600;"></span>
           </div>
-          <div id="map-gps-help" style="display:none; margin-top:6px; padding:8px 10px; background:#fffbeb; border:1px solid #f59e0b; border-radius:8px; font-size:0.75rem; color:#92400e;"></div>
           <div id="delivery-zone-status" style="display:none; margin-top:8px; padding:8px 12px; border-radius:8px; font-size:0.82rem; font-weight:600;"></div>
         </div>
 
         <div id="structured-address-preview" style="display:none; background:var(--slate-100); border:1px solid var(--slate-200); border-radius:8px; padding:8px 10px; font-size:0.78rem; color:var(--slate-700);"></div>
-        <div id="address-overwrite-prompt" style="display:none; background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:8px 10px; font-size:0.78rem; color:#1e40af; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"></div>
 
         <div>
           <label style="display:block; font-size:0.82rem; font-weight:600; margin-bottom:4px;">Locality / Village / PIN *</label>
@@ -302,7 +299,7 @@
 
   <div class="toast-container" id="toast-container"></div>
 
-  <script src="/js/mappls-engine.js?v=1"></script>
-  <script src="/js/store.js?v=9"></script>
+  <script src="/lib/leaflet/leaflet.js"></script>
+  <script src="/js/store.js?v=8"></script>
 </body>
 </html>

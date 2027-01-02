@@ -169,16 +169,17 @@ function finalizeVerifiedUpiPayment({ intent, gatewayPayment, verifiedVia }) {
 
     const orderRes = db.prepare(`
       INSERT INTO orders (
-        order_number, customer_id, customer_name, customer_phone,
+        order_number, customer_id, customer_email, customer_name, customer_phone,
         delivery_location, delivery_address, delivery_lat, delivery_lng,
         delivery_accuracy_m, delivery_landmark, delivery_instructions,
         delivery_zone_id, delivery_zone_name,
         subtotal, packing_fee, cod_fee, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, 'placed')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PAID', ?, ?, 'placed')
     `).run(
       orderNumber,
       freshIntent.customer_id,
+      deliv.customer_email || null,
       deliv.customer_name,
       deliv.customer_phone,
       deliv.delivery_location || 'Map Pin',

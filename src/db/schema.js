@@ -576,6 +576,8 @@ function initSchema() {
   safeAddColumn('payment_settings', 'free_delivery_above REAL NOT NULL DEFAULT 499');
   safeAddColumn('orders', 'packing_fee REAL NOT NULL DEFAULT 0');
   safeAddColumn('orders', 'cod_fee REAL NOT NULL DEFAULT 0');
+  safeAddColumn('orders', 'customer_email TEXT');
+  safeAddColumn('products', 'allow_kg_selection INTEGER NOT NULL DEFAULT 0');
 
   db.exec(`
 

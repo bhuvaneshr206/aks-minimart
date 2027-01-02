@@ -325,6 +325,16 @@ router.delete('/categories/:id', requirePermission('products:publish'), (req, re
   res.json({ ok: true });
 });
 
+router.patch('/categories/:id/toggle', requirePermission('products:publish'), (req, res) => {
+  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
+  if (!cat) return res.status(404).json({ error: 'Category not found.' });
+  const next = cat.is_active ? 0 : 1;
+  db.prepare('UPDATE categories SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(next, cat.id);
+  logAudit(req.admin, 'toggle_category', 'category', cat.id, { is_active: cat.is_active }, { is_active: next }, req);
+  broadcastEvent('catalog_refresh', { category_toggled: cat.id, is_active: Boolean(next) });
+  res.json({ ok: true, is_active: Boolean(next) });
+});
+
 // Payment & QR Settings (Admin configures UPI ID, Bank Name, QR Image, and enabled payment methods)
 router.get('/payment-settings', requirePermission('dashboard:view'), (req, res) => {
   const settings = db.prepare('SELECT * FROM payment_settings WHERE id = 1').get();
@@ -540,6 +550,7 @@ router.post('/coupons', requirePermission('orders:manage'), (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, 1)
     `).run(String(code).trim().toUpperCase(), String(title).trim(), description, discount_type, Number(discount_value), Number(min_order || 0));
     logAudit(req.admin, 'create_coupon', 'coupon', r.lastInsertRowid, null, { code, discount_value }, req);
+    broadcastEvent('catalog_refresh', { coupon_created: code });
     res.status(201).json({ id: r.lastInsertRowid });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -551,6 +562,7 @@ router.patch('/coupons/:id/toggle', requirePermission('orders:manage'), (req, re
   if (!c) return res.status(404).json({ error: 'Coupon not found.' });
   const next = c.is_active ? 0 : 1;
   db.prepare('UPDATE coupons SET is_active = ? WHERE id = ?').run(next, c.id);
+  broadcastEvent('catalog_refresh', { coupon_toggled: c.id });
   res.json({ ok: true, is_active: Boolean(next) });
 });
 

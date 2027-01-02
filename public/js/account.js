@@ -224,6 +224,18 @@ async function loadDashboard() {
   }
   try {
     const data = await custApi('/api/customer/account/dashboard');
+    try {
+      const localOrders = JSON.parse(localStorage.getItem('aks_my_orders') || '[]');
+      const serverOrders = data.orders || [];
+      const seen = new Set(serverOrders.map((o) => o.order_number));
+      const merged = [...serverOrders];
+      for (const lo of localOrders) {
+        if (lo && lo.order_number && !seen.has(lo.order_number)) {
+          merged.push(lo);
+        }
+      }
+      data.orders = merged;
+    } catch (_) {}
     custState.dashboard = data;
     document.getElementById('customer-auth-view').style.display = 'none';
     document.getElementById('customer-dashboard-view').style.display = 'block';

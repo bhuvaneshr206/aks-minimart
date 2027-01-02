@@ -12,7 +12,9 @@ router.use(authenticateCustomer);
 router.get('/dashboard', (req, res) => {
   const cid = req.customer.id;
   const addresses = db.prepare('SELECT * FROM customer_addresses WHERE customer_id = ? ORDER BY is_default DESC, id DESC').all(cid);
-  const orders = db.prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC').all(cid);
+  const orders = db.prepare(
+    'SELECT * FROM orders WHERE customer_id = ? OR (customer_email IS NOT NULL AND LOWER(customer_email) = LOWER(?)) ORDER BY created_at DESC'
+  ).all(cid, req.customer.normalized_email || req.customer.email || '');
   const itemsStmt = db.prepare('SELECT * FROM order_items WHERE order_id = ?');
   const enrichedOrders = orders.map((o) => ({ ...o, items: itemsStmt.all(o.id) }));
 

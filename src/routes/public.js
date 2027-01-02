@@ -239,7 +239,7 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
       const qty = parseInt(item.quantity, 10);
       if (!Number.isInteger(qty) || qty <= 0) throw new Error('Invalid item quantity.');
       const prod = db.prepare(`
-        SELECT p.id, p.name, p.selling_price, p.mrp, p.status, i.available_stock
+        SELECT p.id, p.name, p.selling_price, p.mrp, p.status, p.allow_kg_selection, i.available_stock
         FROM products p
         JOIN inventory i ON i.product_id = p.id
         WHERE p.id = ?
@@ -249,6 +249,7 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
       let unitPrice = prod.selling_price;
       let mrp = prod.mrp;
       let variantId = null;
+      let itemName = prod.name;
       if (item.variant_id) {
         const variant = db.prepare('SELECT * FROM product_variants WHERE id = ? AND product_id = ? AND is_active = 1').get(item.variant_id, prod.id);
         if (variant) {
@@ -256,10 +257,17 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
           mrp = variant.mrp;
           variantId = variant.id;
         }
+      } else if (prod.allow_kg_selection && item.kg_multiplier) {
+        const mult = Number(item.kg_multiplier);
+        if ([0.25, 0.5, 1, 2, 5].includes(mult)) {
+          unitPrice = Math.round(prod.selling_price * mult * 100) / 100;
+          mrp = prod.mrp ? Math.round(prod.mrp * mult * 100) / 100 : null;
+          itemName = `${prod.name} (${mult < 1 ? (mult * 1000) + 'g' : mult + ' kg'})`;
+        }
       }
       const lineTotal = Math.round(unitPrice * qty * 100) / 100;
       subtotal += lineTotal;
-      verifiedItems.push({ product_id: prod.id, variant_id: variantId, product_name: prod.name, unit_price: unitPrice, mrp, quantity: qty, line_total: lineTotal });
+      verifiedItems.push({ product_id: prod.id, variant_id: variantId, product_name: itemName, unit_price: unitPrice, mrp, quantity: qty, line_total: lineTotal });
     }
   } catch (err) {
     return res.status(400).json({ error: err.message });
@@ -282,6 +290,7 @@ router.post('/payments/upi/create-order', authenticateCustomer, async (req, res)
     });
 
     const deliveryMeta = {
+      customer_email: req.customer.normalized_email || req.customer.email || null,
       customer_name: customer_name.trim(),
       customer_phone: customer_phone.trim(),
       delivery_location: String(delivery_location || 'Map Pin').trim(),
@@ -449,11 +458,17 @@ router.get('/service-areas', (req, res) => {
   res.json({ service_areas: areas });
 });
 
+// Public active offers & coupons for the front page
+router.get('/offers', (req, res) => {
+  const offers = db.prepare('SELECT id, code, title, description, discount_type, discount_value, min_order FROM coupons WHERE is_active = 1 ORDER BY id DESC').all();
+  res.json({ offers });
+});
+
 // Public active product catalog (NEVER exposes purchase_price or supplier info)
 router.get('/catalog', (req, res) => {
   const { category, search, sort = 'popular', location = 'Chennai Central' } = req.query;
 
-  let where = [`p.status = 'active'`];
+  let where = [`p.status = 'active'`, `(c.id IS NULL OR c.is_active = 1)`];
   const params = [];
 
   if (category && category !== 'all') {
@@ -475,7 +490,7 @@ router.get('/catalog', (req, res) => {
   const rows = db.prepare(`
     SELECT p.id, p.name, p.slug, p.brand, p.primary_barcode, p.description,
            p.category_id, c.name as category_name, c.slug as category_slug,
-           p.weight, p.weight_unit, p.packaging_type,
+           p.weight, p.weight_unit, p.packaging_type, p.allow_kg_selection,
            p.selling_price, p.mrp, p.discount_type, p.discount_value, p.offer_price,
            p.available_locations, p.updated_at,
            COALESCE(i.available_stock, 0) as available_stock,
@@ -611,7 +626,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       }
 
       const prod = db.prepare(`
-        SELECT p.id, p.name, p.selling_price, p.mrp, p.status,
+        SELECT p.id, p.name, p.selling_price, p.mrp, p.status, p.allow_kg_selection,
                i.available_stock, i.total_stock, i.sold_quantity
         FROM products p
         JOIN inventory i ON i.product_id = p.id
@@ -629,6 +644,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       let unitPrice = prod.selling_price;
       let mrp = prod.mrp;
       let variantId = null;
+      let itemName = prod.name;
 
       if (item.variant_id) {
         const variant = db.prepare('SELECT * FROM product_variants WHERE id = ? AND product_id = ? AND is_active = 1').get(item.variant_id, prod.id);
@@ -636,6 +652,13 @@ router.post('/orders', authenticateCustomer, (req, res) => {
           unitPrice = variant.selling_price;
           mrp = variant.mrp;
           variantId = variant.id;
+        }
+      } else if (prod.allow_kg_selection && item.kg_multiplier) {
+        const mult = Number(item.kg_multiplier);
+        if ([0.25, 0.5, 1, 2, 5].includes(mult)) {
+          unitPrice = Math.round(prod.selling_price * mult * 100) / 100;
+          mrp = prod.mrp ? Math.round(prod.mrp * mult * 100) / 100 : null;
+          itemName = `${prod.name} (${mult < 1 ? (mult * 1000) + 'g' : mult + ' kg'})`;
         }
       }
 
@@ -645,7 +668,7 @@ router.post('/orders', authenticateCustomer, (req, res) => {
       verifiedItems.push({
         product_id: prod.id,
         variant_id: variantId,
-        product_name: prod.name,
+        product_name: itemName,
         unit_price: unitPrice,
         mrp,
         quantity: qty,
@@ -665,16 +688,17 @@ router.post('/orders', authenticateCustomer, (req, res) => {
 
     const orderRes = db.prepare(`
       INSERT INTO orders (
-        order_number, customer_id, customer_name, customer_phone,
+        order_number, customer_id, customer_email, customer_name, customer_phone,
         delivery_location, delivery_address, delivery_lat, delivery_lng,
         delivery_accuracy_m, delivery_landmark, delivery_instructions,
         delivery_zone_id, delivery_zone_name,
         subtotal, packing_fee, cod_fee, delivery_fee, total_amount, payment_method, payment_status, payment_ref, delivery_otp, status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'placed')
     `).run(
       orderNumber,
       req.customer.id,
+      req.customer.normalized_email || req.customer.email || null,
       customer_name.trim(),
       customer_phone.trim(),
       String(delivery_location || 'Map Pin').trim(),

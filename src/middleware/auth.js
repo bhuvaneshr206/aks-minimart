@@ -82,8 +82,28 @@ function authenticateCustomer(req, res, next) {
     if (decoded.type !== 'customer') {
       return res.status(403).json({ error: 'Invalid token type for customer account.' });
     }
-    const customer = db.prepare('SELECT id, full_name, email, normalized_email, mobile, auth_providers, email_verified, token_version, is_active, deleted_at, created_at FROM customers WHERE id = ?').get(decoded.id);
-    if (!customer || !customer.is_active || customer.deleted_at || customer.token_version !== decoded.tv) {
+    let customer = db.prepare('SELECT id, full_name, email, normalized_email, mobile, auth_providers, email_verified, token_version, is_active, deleted_at, created_at FROM customers WHERE id = ?').get(decoded.id);
+    if (!customer && decoded.normalized_email) {
+      customer = db.prepare('SELECT id, full_name, email, normalized_email, mobile, auth_providers, email_verified, token_version, is_active, deleted_at, created_at FROM customers WHERE normalized_email = ?').get(decoded.normalized_email);
+    }
+    if (!customer && decoded.email && decoded.normalized_email) {
+      // Re-hydrate verified customer on fresh serverless /tmp DB so valid sessions are never dropped
+      const ins = db.prepare(`
+        INSERT OR IGNORE INTO customers (full_name, email, normalized_email, mobile, auth_providers, email_verified, token_version, is_active)
+        VALUES (?, ?, ?, ?, '["password"]', 1, ?, 1)
+      `).run(
+        decoded.full_name || 'Customer',
+        decoded.email,
+        decoded.normalized_email,
+        decoded.mobile || null,
+        decoded.tv || 1
+      );
+      customer = db.prepare('SELECT id, full_name, email, normalized_email, mobile, auth_providers, email_verified, token_version, is_active, deleted_at, created_at FROM customers WHERE normalized_email = ?').get(decoded.normalized_email);
+    }
+    if (!customer || !customer.is_active || customer.deleted_at) {
+      return res.status(401).json({ error: 'Customer session expired. Please sign in again.' });
+    }
+    if (customer.id === decoded.id && customer.token_version !== decoded.tv) {
       return res.status(401).json({ error: 'Customer session expired. Please sign in again.' });
     }
     req.customer = customer;
