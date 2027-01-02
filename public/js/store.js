@@ -1164,20 +1164,26 @@ async function loadBrandSettings() {
       const imgEl = document.getElementById('store-brand-logo-img');
       if (nameEl && b.store_name) nameEl.textContent = b.store_name;
       if (etaEl && (b.delivery_eta_text || b.tagline)) etaEl.textContent = b.delivery_eta_text || b.tagline;
-      if (b.logo_url && !b.logo_url.startsWith('/uploads/') && imgEl && markEl) {
-        imgEl.onerror = () => {
-          imgEl.style.display = 'none';
-          markEl.style.display = 'flex';
-        };
-        imgEl.src = b.logo_url;
-        imgEl.style.display = 'block';
-        markEl.style.display = 'none';
+      if (b.logo_url && !b.logo_url.startsWith('/uploads/')) {
+        if (imgEl && markEl) {
+          imgEl.onerror = () => {
+            imgEl.style.display = 'none';
+            markEl.style.display = 'flex';
+          };
+          imgEl.src = b.logo_url;
+          imgEl.style.display = 'block';
+          markEl.style.display = 'none';
+        }
+        // Use server-generated PNG icons for browser tabs, Apple touch icons
+        // and the install banner. This avoids data-URL and format limitations.
+        const iconVersion = encodeURIComponent(b.updated_at || Date.now());
+        const iconUrl = `/api/public/brand-logo?size=192&v=${iconVersion}`;
         const iconLink = document.querySelector('link[rel="icon"]');
         const appleLink = document.querySelector('link[rel="apple-touch-icon"]');
         const pwaImg = document.querySelector('#pwa-install-banner img');
-        if (iconLink) iconLink.href = b.logo_url;
-        if (appleLink) appleLink.href = b.logo_url;
-        if (pwaImg) pwaImg.src = b.logo_url;
+        if (iconLink) iconLink.href = iconUrl;
+        if (appleLink) appleLink.href = iconUrl;
+        if (pwaImg) pwaImg.src = iconUrl;
       }
     }
   } catch (_) {}
